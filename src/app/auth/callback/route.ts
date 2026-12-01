@@ -6,8 +6,8 @@ import {
   hasPendingDemographicQuestions,
 } from "@/lib/demographics";
 import { createClient } from "@/lib/supabase/server";
-import { DEMOGRAPHIC_SKIPS_COOKIE } from "@/lib/demographic-skips";
-import { buildNotificationPreferencesPath, fetchNotificationPreferences, notificationNextPath, NOTIFICATION_SKIPS_COOKIE } from "@/lib/notification-preferences";
+import { DEMOGRAPHIC_SKIPS_COOKIE, readDemographicSkips } from "@/lib/demographic-skips";
+import { buildNotificationPreferencesPath, fetchNotificationPreferences, notificationNextPath, NOTIFICATION_SKIPS_COOKIE, readNotificationSkips } from "@/lib/notification-preferences";
 
 const FALLBACK_SITE_URL = "http://localhost:3000";
 
@@ -67,22 +67,29 @@ export async function GET(request: Request) {
       return NextResponse.redirect(redirectUrl, 303);
     }
 
-    cookieStore.delete(DEMOGRAPHIC_SKIPS_COOKIE);
-    cookieStore.delete(NOTIFICATION_SKIPS_COOKIE);
+    // Skipped survey questions are remembered (30 days, per user), not reset at
+    // every sign-in, so people are not asked the same thing each time.
 
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (user && (await fetchNotificationPreferences(supabase, user.id)).pending.length) {
+    const skippedNotifications = user
+      ? readNotificationSkips(cookieStore.get(NOTIFICATION_SKIPS_COOKIE)?.value, user.id)
+      : [];
+    const skippedQuestionIds = user
+      ? readDemographicSkips(cookieStore.get(DEMOGRAPHIC_SKIPS_COOKIE)?.value, user.id)
+      : [];
+
+    if (user && (await fetchNotificationPreferences(supabase, user.id, skippedNotifications)).pending.length) {
       const response = NextResponse.redirect(new URL(buildNotificationPreferencesPath(next), redirectOrigin), 303);
       response.cookies.set({ name: "login_next", value: "", maxAge: 0, path: "/" });
       return response;
     }
 
-    if (user && (await hasPendingDemographicQuestions(supabase, user.id))) {
+    if (user && (await hasPendingDemographicQuestions(supabase, user.id, skippedQuestionIds))) {
       const demographicsUrl = new URL(
-        buildDemographicsPath({ next }),
+        buildDemographicsPath({ next, skippedQuestionIds }),
         redirectOrigin
       );
       const response = NextResponse.redirect(demographicsUrl, 303);

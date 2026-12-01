@@ -274,7 +274,7 @@ test("Yes and No save only the selected NULL preference for the authenticated pa
   }
 });
 
-test("Skip leaves NULL in the database, uses a user-scoped session cookie, and advances the prompt", async () => {
+test("Skip leaves NULL in the database, uses a user-scoped 30-day cookie, and advances the prompt", async () => {
   const scenario = createScenario({ profileFields: unanswered });
   await assert.rejects(() => scenario.notificationActions.skipNotification(preferenceData()), Redirect);
   assert.deepEqual(scenario.requests, []);
@@ -283,7 +283,7 @@ test("Skip leaves NULL in the database, uses a user-scoped session cookie, and a
   assert.deepEqual(notificationModule.readNotificationSkips(scenario.cookieValues.get("notification_skips"), "participant-b"), []);
   assert.equal(scenario.cookieOptions[0].httpOnly, true);
   assert.equal(scenario.cookieOptions[0].sameSite, "lax");
-  assert.equal(scenario.cookieOptions[0].maxAge, undefined);
+  assert.equal(scenario.cookieOptions[0].maxAge, 60 * 60 * 24 * 30);
   assert.match(renderToStaticMarkup(await scenario.notificationPage({})), /Would you like to receive a text message/);
 });
 

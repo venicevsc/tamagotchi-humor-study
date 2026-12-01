@@ -399,11 +399,12 @@ test("another account's skip preferences do not hide this user's questions", asy
   await assert.rejects(scenario.home({}), (error) => error instanceof Redirect && error.path.startsWith("/demographics?"));
 });
 
-test("a fresh login clears skips and asks previously skipped questions again", async () => {
-  const scenario = createScenario({ skipped: skips.encodeDemographicSkips(profileId, ["1", "2"]) });
+test("a fresh login remembers skipped questions instead of asking them again", async () => {
+  const skipped = skips.encodeDemographicSkips(profileId, ["1", "2"]);
+  const scenario = createScenario({ skipped });
   const response = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
-  assert.equal(response.url.pathname, "/demographics");
-  assert.equal(scenario.cookieValues.has(skips.DEMOGRAPHIC_SKIPS_COOKIE), false);
+  assert.equal(response.url.pathname, "/");
+  assert.equal(scenario.cookieValues.get(skips.DEMOGRAPHIC_SKIPS_COOKIE), skipped);
 });
 
 test("login prompts NULL notifications before demographics and preserves a direct study destination", async () => {
@@ -415,13 +416,13 @@ test("login prompts NULL notifications before demographics and preserves a direc
   assert.equal(scenario.studyLoads, 0);
 });
 
-test("a fresh successful login clears notification skips and asks skipped NULL choices again", async () => {
+test("a fresh successful login remembers notification skips and does not ask skipped NULL choices again", async () => {
   const cookie = encodeURIComponent(JSON.stringify({ profileId, preferences: ["notify_new_study_email"] }));
   const scenario = createScenario({ answered: [1, 2], notificationSkips: cookie, notificationPreferences: { notify_new_study_email: null } });
   assert.match(renderToStaticMarkup(await scenario.home({})), /No active studies/);
   const response = await scenario.callback(new Request("https://example.test/auth/callback?code=test-code"));
-  assert.equal(response.url.pathname, "/notification-preferences");
-  assert.equal(scenario.cookieValues.has("notification_skips"), false);
+  assert.equal(response.url.pathname, "/");
+  assert.equal(scenario.cookieValues.get("notification_skips"), cookie);
 });
 
 test("home prompts unanswered notifications even with no active studies", async () => {

@@ -3071,6 +3071,7 @@ export type Database = {
       pets: {
         Row: {
           accessory: string | null
+          personality: string | null
           adopted_at: string
           modified_at: string
           name: string
@@ -3078,6 +3079,7 @@ export type Database = {
         }
         Insert: {
           accessory?: string | null
+          personality?: string | null
           adopted_at?: string
           modified_at?: string
           name: string
@@ -3085,6 +3087,7 @@ export type Database = {
         }
         Update: {
           accessory?: string | null
+          personality?: string | null
           adopted_at?: string
           modified_at?: string
           name?: string

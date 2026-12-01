@@ -972,3 +972,28 @@ button[aria-busy="true"] {
   .pet-hop, .pet-shrug { animation: none; }
   .pet-heart, .pet-bubble { animation: none; opacity: 1; }
 }
+
+/* Feeding: a cookie drops into the pet's mouth and the pet chews. */
+.pet-food { transform-box: fill-box; transform-origin: center; animation: petFood 0.8s ease-in both; }
+.pet-chew { transform-box: fill-box; transform-origin: center bottom; animation: petChew 0.9s ease-in-out; }
+.pet-chew-mouth { transform-box: fill-box; transform-origin: center; animation: petChewMouth 0.3s ease-in-out 3; }
+@keyframes petFood {
+  0% { opacity: 0; transform: translateY(-78px) rotate(-30deg) scale(1); }
+  20% { opacity: 1; }
+  80% { opacity: 1; transform: translateY(-4px) rotate(120deg) scale(0.9); }
+  100% { opacity: 0; transform: translateY(0) rotate(160deg) scale(0.2); }
+}
+@keyframes petChew {
+  0%, 100% { transform: scale(1, 1); }
+  25% { transform: scale(1.05, 0.94); }
+  50% { transform: scale(0.97, 1.04); }
+  75% { transform: scale(1.05, 0.95); }
+}
+@keyframes petChewMouth {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(0.35); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-food, .pet-chew, .pet-chew-mouth { animation: none; }
+  .pet-food { opacity: 0; }
+}

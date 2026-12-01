@@ -28,6 +28,8 @@ async function respondToPreference(formData: FormData, answer: boolean | null) {
     const skipped = readNotificationSkips(cookieStore.get(NOTIFICATION_SKIPS_COOKIE)?.value, user.id);
     cookieStore.set(NOTIFICATION_SKIPS_COOKIE, encodeNotificationSkips(user.id, [...skipped, preference]), {
       httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/",
+      // Remembered for 30 days, across sign-ins, so a skipped choice is not re-asked each login.
+      maxAge: 60 * 60 * 24 * 30,
     });
   } else {
     // A stale form cannot overwrite an answer saved in Settings or another tab.

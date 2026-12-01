@@ -1,22 +1,21 @@
 // Study pet rules. Pure functions only (no React, no database), so they are easy
 // to test and the same code decides the mood on the server and in the browser.
 //
-// Two ways to look after the pet:
-//   * Feed it by doing studies. Every caption you rate and move past is a meal (it
-//     is recorded as a study_caption_navigation_events row, whether or not you
-//     hearted it). Go too long without one and the pet gets hungry, then fades
-//     away. It comes back with your next caption.
-//   * Don't skip too fast. Every caption skipped in under a second without a like or
-//     dislike knocks a little off its fullness straight away, so the bar reacts to
-//     each skip, and each careful caption after that wins a share back. Five
-//     skipped in a row and it throws up. Liking or disliking a caption is an
-//     answer, not a skip, so it never costs HP however quickly you tap.
+// Nothing about the pet's health is stored. It is worked out by replaying the
+// participant's recent captions (study_caption_navigation_events) in order:
 //
-// The line started at half a second, checked against the real navigation events in
-// the course copy of the database (51,576 of them): that caught 109 of 397
-// participants at some point, on 5.4% of five-caption windows. It was too hard to
-// hit on purpose by hand, so it is now one second. The median time on a caption
-// there is over two seconds, so ordinary rating still stays clear of it.
+//   * Feed it by doing studies. Every caption you move past is a meal. Go 72 hours
+//     without one and the pet starves.
+//   * Don't skip too fast. A caption skipped in under a second without a like or
+//     dislike costs 10 HP straight away, and a careful one wins 10 back. Five
+//     skipped in a row and it throws up. Ten in a row and it dies. Liking or
+//     disliking a caption is an answer, not a skip, so it never costs HP.
+//   * A dead pet is not gone for good, but it is not one caption away either: it
+//     needs 10 careful captions in a row, and a rushed one starts the count again.
+//
+// The one-second line comes from the real navigation events in the course copy of
+// the database (51,576 of them). The median time on a caption there is over two
+// seconds, so ordinary rating stays clear of it.
 //
 // In the types below a "vote" means one of these caption meals.
 
@@ -28,27 +27,27 @@ export const PET_RULES = {
   peckishAfterHours: 12,
   hungryAfterHours: 24,
   starvingAfterHours: 48,
-  /** At this point the pet has faded away. Any vote brings it back. */
+  /** At this point the pet has starved. */
   goneAfterHours: 72,
   /** A vote faster than this was rushed. */
   fastVoteMs: 1000,
   /** The pet is sick when this many of its last `windowSize` votes were rushed. */
   windowSize: 5,
   sickFastCount: 5,
-  /** Sickness only shows for this long after the latest vote. */
+  /** Rush damage and sickness are forgotten after this long without a vote. */
   sickMemoryMs: 10 * 60 * 1000,
-  /**
-   * Fullness lost for each rushed vote and won back by each careful one, worked
-   * out over the latest `rushWindowSize` votes (5 rushed in a row = -40).
-   */
-  rushedFullnessCost: 8,
-  /** How many recent votes the rush cost is replayed over; the page loads this many. */
-  rushWindowSize: 10,
+  /** HP lost for each rushed vote and won back by each careful one. 10 rushed in a row = dead. */
+  rushedFullnessCost: 10,
+  /** How many careful votes in a row a dead pet needs to come back. */
+  reviveNeeded: 10,
+  /** How many recent votes the page loads and the rules replay. */
+  historyLimit: 300,
   /** From this many rushed votes the pet looks queasy, a warning before it throws up. */
   queasyFastCount: 3,
 } as const;
 
 export type PetMood = "happy" | "peckish" | "hungry" | "starving" | "sick" | "gone";
+export type PetDeathCause = "starved" | "rushed";
 
 export type PetVote = {
   /** When the vote was cast (ISO string or epoch ms). */
@@ -65,19 +64,26 @@ export type PetVote = {
 
 export type PetInput = {
   adoptedAt: string | number;
-  /** Recent votes in any order. Only the latest `windowSize` are used. */
+  /** Recent votes in any order. */
   votes: readonly PetVote[];
 };
 
 export type PetState = {
   mood: PetMood;
-  /** 100 = just fed, 0 = gone. */
+  /** HP: 100 = just fed, 0 = dead. */
   fullness: number;
   hoursSinceFed: number;
+  /** True while the pet is dead. */
   isGone: boolean;
   isSick: boolean;
   /** How many of the latest votes were rushed. */
   rushedVotes: number;
+  /** Why the pet is dead, or null while it is alive. */
+  cause: PetDeathCause | null;
+  /** While dead: careful votes so far and how many are needed. */
+  revival: { progress: number; needed: number } | null;
+  /** Times this pet has died in the history that was replayed. */
+  deaths: number;
 };
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -86,15 +92,16 @@ function toMs(value: string | number): number {
   return typeof value === "number" ? value : Date.parse(value);
 }
 
-function latestVotes(
-  votes: readonly PetVote[],
-  count: number = PET_RULES.windowSize
-): { at: number; timeToVoteMs: number | null; rated: boolean }[] {
-  return votes
+type ReplayVote = { at: number; timeToVoteMs: number | null; rated: boolean };
+
+function sortedVotes(input: PetInput): ReplayVote[] {
+  const adoptedMs = toMs(input.adoptedAt);
+  return input.votes
     .map((vote) => ({ at: toMs(vote.at), timeToVoteMs: vote.timeToVoteMs, rated: vote.rated === true }))
-    .filter((vote) => Number.isFinite(vote.at))
-    .sort((a, b) => b.at - a.at)
-    .slice(0, count);
+    // Captions from before adoption can neither feed nor hurt this pet.
+    .filter((vote) => Number.isFinite(vote.at) && vote.at >= adoptedMs)
+    .sort((a, b) => a.at - b.at)
+    .slice(-PET_RULES.historyLimit);
 }
 
 export function isRushed(timeToVoteMs: number | null): boolean {
@@ -108,45 +115,90 @@ export function isRushedVote(vote: { timeToVoteMs: number | null; rated?: boolea
 
 export function computePetState(input: PetInput, now: string | number | Date = Date.now()): PetState {
   const nowMs = now instanceof Date ? now.getTime() : toMs(now);
-  const recent = latestVotes(input.votes);
-  const adoptedMs = toMs(input.adoptedAt);
+  const goneMs = PET_RULES.goneAfterHours * HOUR_MS;
 
-  // A pet is fed at adoption, even for someone who voted a lot before adopting it.
-  const lastFedMs = Math.max(adoptedMs, recent[0]?.at ?? -Infinity);
-  const hoursSinceFed = Math.max(0, (nowMs - lastFedMs) / HOUR_MS);
-  const fedFullness = Math.max(0, Math.round(PET_MAX_HP * (1 - hoursSinceFed / PET_RULES.goneAfterHours)));
-  const isGone = hoursSinceFed >= PET_RULES.goneAfterHours;
+  let alive = true;
+  let lastFedMs = toMs(input.adoptedAt);
+  let lastVoteMs: number | null = null;
+  let debt = 0;
+  let deaths = 0;
+  let cause: PetDeathCause | null = null;
+  let progress = 0;
+  // Votes since the pet last came to life, for the sickness check.
+  let lifeVotes: ReplayVote[] = [];
 
-  // A rushed vote only counts for `sickMemoryMs` after it was cast, so rushing
-  // from days ago can't come back to life when the next careful vote arrives.
-  const rushedVotes = recent.filter(
-    (vote) => isRushedVote(vote) && nowMs - vote.at <= PET_RULES.sickMemoryMs
-  ).length;
-  const isSick =
-    !isGone && recent.length >= PET_RULES.windowSize && rushedVotes >= PET_RULES.sickFastCount;
+  const die = (why: PetDeathCause) => {
+    alive = false;
+    cause = why;
+    deaths += 1;
+    progress = 0;
+    debt = 0;
+    lifeVotes = [];
+  };
 
-  // Replay the recent votes oldest first: rushing adds to a debt, a careful vote
-  // pays some back. Votes older than `sickMemoryMs` are forgotten.
-  let rushDebt = 0;
-  for (const vote of latestVotes(input.votes, PET_RULES.rushWindowSize).reverse()) {
-    if (nowMs - vote.at > PET_RULES.sickMemoryMs) continue;
-    rushDebt = Math.max(0, rushDebt + (isRushedVote(vote) ? 1 : -1) * PET_RULES.rushedFullnessCost);
+  for (const vote of sortedVotes(input)) {
+    if (alive && vote.at - lastFedMs >= goneMs) die("starved");
+
+    if (alive) {
+      if (lastVoteMs !== null && vote.at - lastVoteMs > PET_RULES.sickMemoryMs) debt = 0;
+      debt = Math.max(0, debt + (isRushedVote(vote) ? 1 : -1) * PET_RULES.rushedFullnessCost);
+      lastFedMs = vote.at;
+      lastVoteMs = vote.at;
+      lifeVotes.push(vote);
+      if (PET_MAX_HP - debt <= 0) die("rushed");
+    } else {
+      // A dead pet needs careful captions in a row. A rushed one starts over.
+      progress = isRushedVote(vote) ? 0 : progress + 1;
+      if (progress >= PET_RULES.reviveNeeded) {
+        alive = true;
+        cause = null;
+        progress = 0;
+        debt = 0;
+        lastFedMs = vote.at;
+        lastVoteMs = vote.at;
+        lifeVotes = [];
+      }
+    }
   }
-  const rushCost = isGone ? 0 : rushDebt;
-  const fullness = Math.max(0, fedFullness - rushCost);
+
+  if (alive && nowMs - lastFedMs >= goneMs) die("starved");
+
+  const hoursSinceFed = Math.max(0, (nowMs - lastFedMs) / HOUR_MS);
+
+  if (!alive) {
+    return {
+      mood: "gone",
+      fullness: 0,
+      hoursSinceFed,
+      isGone: true,
+      isSick: false,
+      rushedVotes: 0,
+      cause,
+      revival: { progress, needed: PET_RULES.reviveNeeded },
+      deaths,
+    };
+  }
+
+  const fedFullness = Math.max(0, Math.round(PET_MAX_HP * (1 - hoursSinceFed / PET_RULES.goneAfterHours)));
+  const rushDebt = lastVoteMs !== null && nowMs - lastVoteMs > PET_RULES.sickMemoryMs ? 0 : debt;
+  const fullness = Math.max(0, fedFullness - rushDebt);
+
+  // A rushed vote only counts for `sickMemoryMs` after it was cast.
+  const recent = lifeVotes.slice(-PET_RULES.windowSize);
+  const rushedVotes = recent.filter((vote) => isRushedVote(vote) && nowMs - vote.at <= PET_RULES.sickMemoryMs).length;
+  const isSick = recent.length >= PET_RULES.windowSize && rushedVotes >= PET_RULES.sickFastCount;
 
   let mood: PetMood;
-  if (isGone) mood = "gone";
-  else if (isSick) mood = "sick";
+  if (isSick) mood = "sick";
   else if (hoursSinceFed >= PET_RULES.starvingAfterHours) mood = "starving";
   else if (hoursSinceFed >= PET_RULES.hungryAfterHours) mood = "hungry";
   else if (hoursSinceFed >= PET_RULES.peckishAfterHours) mood = "peckish";
   else mood = "happy";
 
-  return { mood, fullness, hoursSinceFed, isGone, isSick, rushedVotes };
+  return { mood, fullness, hoursSinceFed, isGone: false, isSick, rushedVotes, cause: null, revival: null, deaths };
 }
 
-export type PetEvent = "none" | "threw-up" | "recovered" | "revived";
+export type PetEvent = "none" | "threw-up" | "recovered" | "died" | "reviving" | "setback" | "revived";
 
 /**
  * Adds one new vote and says what just happened to the pet, so the page can play
@@ -161,44 +213,20 @@ export function applyVote(
   const before = computePetState(input, nowMs);
   const next: PetInput = {
     adoptedAt: input.adoptedAt,
-    votes: [...latestVotes(input.votes, PET_RULES.rushWindowSize), vote],
+    votes: [...sortedVotes(input), vote].slice(-PET_RULES.historyLimit),
   };
   const state = computePetState(next, nowMs);
 
   let event: PetEvent = "none";
-  if (before.isGone && !state.isGone) event = "revived";
-  else if (!before.isSick && state.isSick) event = "threw-up";
+  if (!before.isGone && state.isGone) event = "died";
+  else if (before.isGone && !state.isGone) event = "revived";
+  else if (before.isGone && state.isGone) {
+    const was = before.revival?.progress ?? 0;
+    const is = state.revival?.progress ?? 0;
+    if (is > was) event = "reviving";
+    else if (is < was) event = "setback";
+  } else if (!before.isSick && state.isSick) event = "threw-up";
   else if (before.isSick && !state.isSick) event = "recovered";
 
   return { input: next, state, event };
-}
-
-export function petMessage(name: string, state: PetState): string {
-  switch (state.mood) {
-    case "happy":
-      return `${name} is full and happy.`;
-    case "peckish":
-      return `${name} is getting peckish. A few captions would hit the spot.`;
-    case "hungry":
-      return `${name} is hungry! Rate some captions to feed them.`;
-    case "starving":
-      return `${name} is starving and starting to fade. Do a study soon!`;
-    case "sick":
-      return `Blegh! You fed ${name} too fast and they threw up. Take your time with the next few captions.`;
-    case "gone":
-      return `${name} has faded away... Rate a caption and they'll come back.`;
-  }
-}
-
-export function eventMessage(name: string, event: PetEvent): string | null {
-  switch (event) {
-    case "threw-up":
-      return `Blegh! ${name} threw up. You're feeding them too fast.`;
-    case "recovered":
-      return `${name} is feeling better. Thanks for slowing down!`;
-    case "revived":
-      return `${name} is back! Thanks for the captions.`;
-    default:
-      return null;
-  }
 }

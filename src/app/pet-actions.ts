@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { isUnlocked, findAccessory } from "@/lib/pet-accessories";
+import { PET_PERSONALITIES } from "@/lib/pet-personality";
 import { fetchPetProgress, normalizePetName } from "@/lib/pet-data";
 import { createClient } from "@/lib/supabase/server";
 
@@ -86,6 +87,31 @@ export async function setPetAccessory(accessoryId: string): Promise<{ ok: boolea
   if (error) {
     console.error("[setPetAccessory] update failed", error);
     return { ok: false, message: "We couldn't change your pet's look. Please try again." };
+  }
+
+  revalidatePath("/");
+  return { ok: true };
+}
+
+/** Changes how the pet talks. Purely cosmetic, so any listed personality is allowed. */
+export async function setPetPersonality(personalityId: string): Promise<{ ok: boolean; message?: string }> {
+  const supabase = await createClient({ allowCookieWrite: true });
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  if (!PET_PERSONALITIES.some((personality) => personality.id === personalityId)) {
+    return { ok: false, message: "That personality doesn't exist." };
+  }
+
+  const { error } = await supabase
+    .from("pets")
+    .update({ personality: personalityId, modified_at: new Date().toISOString() })
+    .eq("profile_id", user.id);
+  if (error) {
+    console.error("[setPetPersonality] update failed", error);
+    return { ok: false, message: "We couldn't change your pet's personality. Please try again." };
   }
 
   revalidatePath("/");

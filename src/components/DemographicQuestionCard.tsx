@@ -9,6 +9,7 @@ import type { DemographicQuestion } from "@/lib/demographics";
 import { DEMOGRAPHIC_SKIPS_COOKIE, encodeDemographicSkips } from "@/lib/demographic-skips";
 
 const PREVIOUS_WINDOW_MS = 3600;
+const SKIP_MEMORY_SECONDS = 60 * 60 * 24 * 30;
 
 type PendingAnswer = {
   answerSelection: string;
@@ -217,8 +218,15 @@ export function DemographicQuestionCard({
       });
       setPreviousState({ questionIndex, selectedValue: answerSelection });
       goForward(questionIndex);
+
+      // The last answer is saved at once. Waiting out the undo window meant that
+      // leaving the page right after "All set" lost it and the survey came back.
+      if (isLastQuestion) {
+        const lastAnswer = pendingAnswersRef.current.get(questionIndex);
+        if (lastAnswer) commitPendingAnswer(lastAnswer);
+      }
     },
-    [currentIndex, goForward, question, questions.length, scheduleSave]
+    [commitPendingAnswer, currentIndex, goForward, question, questions.length, scheduleSave]
   );
 
   const goBackToPrevious = useCallback(() => {
@@ -240,9 +248,9 @@ export function DemographicQuestionCard({
     }
 
     skippedRef.current = [...skippedRef.current, question.id];
-    // A session cookie lets the server honor "Skip for now" after returning
-    // home. It is scoped to this user and cleared on the next successful login.
-    document.cookie = `${DEMOGRAPHIC_SKIPS_COOKIE}=${encodeDemographicSkips(profileId, skippedRef.current)}; Path=/; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
+    // The server honors "Skip for now" for 30 days, including across sign-ins, so
+    // a skipped question does not come back every time. It is scoped to this user.
+    document.cookie = `${DEMOGRAPHIC_SKIPS_COOKIE}=${encodeDemographicSkips(profileId, skippedRef.current)}; Path=/; Max-Age=${SKIP_MEMORY_SECONDS}; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
     setSaveError(null);
     setPreviousState(null);
     setAnswerSearch("");

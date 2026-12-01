@@ -5,11 +5,9 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import {
   applyVote,
   computePetState,
-  eventMessage,
   isRushedVote,
   PET_MAX_HP,
   PET_RULES,
-  petMessage,
   type PetInput,
   type PetMood,
   type PetVote,
@@ -23,8 +21,19 @@ import {
   type PetProgress,
 } from "@/lib/pet-accessories";
 import type { PetSnapshot } from "@/lib/pet-data";
+import {
+  eventMessage,
+  PET_PERSONALITIES,
+  petMessage,
+  voiceFor,
+  type PetPersonalityId,
+} from "@/lib/pet-personality";
 
 export type AccessoryAction = (accessoryId: string) => Promise<{ ok: boolean; message?: string }>;
+export type PersonalityAction = (personalityId: string) => Promise<{ ok: boolean; message?: string }>;
+
+/** A short-lived expression on the pet's face, on top of its mood. */
+export type PetEmotion = "love" | "grumpy" | "chew";
 
 /** Fired by the vote flow after each vote is saved, so the pet can react live. */
 export const PET_VOTE_EVENT = "funnystudy:pet-vote";
@@ -62,7 +71,7 @@ const BODY_COLOR: Record<PetMood, string> = {
 
 const QUEASY_COLOR = "#d4e157";
 
-function Face({ mood, queasy }: { mood: PetMood; queasy: boolean }) {
+function Face({ mood, queasy, emotion }: { mood: PetMood; queasy: boolean; emotion: PetEmotion | null }) {
   const ink = "#1f1300";
   if (queasy && mood !== "gone" && mood !== "sick") {
     return (
@@ -87,6 +96,35 @@ function Face({ mood, queasy }: { mood: PetMood; queasy: boolean }) {
       <g stroke={ink} strokeWidth="3" strokeLinecap="round" fill="none">
         <path d="M32 46c2-6 10-6 11 0s-9 6-7 0M57 46c2-6 10-6 11 0s-9 6-7 0" />
         <path d="M40 67c3-4 6 4 10 0s7 4 10 0" />
+      </g>
+    );
+  }
+  if (emotion === "love") {
+    return (
+      <g>
+        <g fill="#ef4444" stroke={ink} strokeWidth="1.5" strokeLinejoin="round">
+          <path transform="translate(38 46)" d="M0 -3c-3-6-10-1-5 5l5 5 5-5c5-6-2-11-5-5z" />
+          <path transform="translate(62 46)" d="M0 -3c-3-6-10-1-5 5l5 5 5-5c5-6-2-11-5-5z" />
+        </g>
+        <path d="M36 62q14 16 28 0z" fill="#7f1d1d" stroke={ink} strokeWidth="3" strokeLinejoin="round" />
+      </g>
+    );
+  }
+  if (emotion === "grumpy") {
+    return (
+      <g stroke={ink} strokeLinecap="round" fill="none">
+        <path d="M29 37l17 6M71 37l-17 6" strokeWidth="3.5" />
+        <circle cx="38" cy="47" r="3.5" fill={ink} stroke="none" />
+        <circle cx="62" cy="47" r="3.5" fill={ink} stroke="none" />
+        <path d="M40 69q10-7 20 0" strokeWidth="3" />
+      </g>
+    );
+  }
+  if (emotion === "chew") {
+    return (
+      <g stroke={ink} strokeLinecap="round" fill="none" strokeWidth="3">
+        <path d="M32 47q6-7 12 0M56 47q6-7 12 0" />
+        <ellipse className="pet-chew-mouth" cx="50" cy="65" rx="8" ry="5" fill="#7f1d1d" />
       </g>
     );
   }
@@ -185,9 +223,15 @@ export function PetCreature({
   tossCount = 0,
   reaction = null,
   reactionKey = 0,
+  emotion = null,
+  feedKey = 0,
 }: {
   mood: PetMood;
   size: number;
+  /** A passing expression: heart eyes, a grumpy frown or chewing. */
+  emotion?: PetEmotion | null;
+  /** Goes up by one per meal; each change drops a cookie into the pet's mouth. */
+  feedKey?: number;
   /** The pet's answer to a like or dislike, played once per `reactionKey`. */
   reaction?: "like" | "dislike" | null;
   reactionKey?: number;
@@ -222,7 +266,7 @@ export function PetCreature({
     >
       <ellipse cx="50" cy="104" rx="26" ry="4" fill="currentColor" opacity="0.15" />
       {/* Keyed on reactionKey so every like or dislike plays its own little reaction. */}
-      <g key={`reaction-${reactionKey}`} className={`pet-body ${reaction === "like" ? "pet-hop" : reaction === "dislike" ? "pet-shrug" : ""}`}>
+      <g key={`reaction-${reactionKey}-feed-${feedKey}`} className={`pet-body ${reaction === "like" ? "pet-hop" : reaction === "dislike" ? "pet-shrug" : emotion === "chew" ? "pet-chew" : ""}`}>
       {/* Keyed on tossCount so every rushed caption restarts the fling. */}
       <g key={tossCount} className={`pet-body ${tossClass}`}>
         <path
@@ -232,11 +276,24 @@ export function PetCreature({
           strokeWidth="3"
         />
         <path d="M30 20c-6-8-4-14 2-16 2 6 4 10 6 14M70 20c6-8 4-14-2-16-2 6-4 10-6 14" fill={bodyColor} stroke="#1f1300" strokeWidth="3" strokeLinejoin="round" />
-        <Face mood={mood} queasy={queasy} />
+        <Face mood={mood} queasy={queasy} emotion={mood === "gone" ? null : emotion} />
         {mood === "sick" || queasy ? <circle cx="76" cy="36" r="3" fill="#bef264" opacity="0.8" /> : null}
         {accessory ? <AccessoryArt id={accessory} /> : null}
       </g>
       </g>
+      {mood === "gone" ? (
+        <ellipse cx="50" cy="-10" rx="19" ry="5" fill="none" stroke="#fde68a" strokeWidth="3.5" opacity="0.9" />
+      ) : null}
+      {feedKey > 0 ? (
+        <g key={`food-${feedKey}`} transform="translate(50 64)">
+          <g className="pet-food">
+            <circle r="7" fill="#d6a15f" stroke="#7a4a1c" strokeWidth="1.5" />
+            <circle cx="-2.5" cy="-1.5" r="1.1" fill="#5b3512" />
+            <circle cx="2.5" cy="1.8" r="1.1" fill="#5b3512" />
+            <circle cx="1" cy="-3" r="0.9" fill="#5b3512" />
+          </g>
+        </g>
+      ) : null}
       {reaction === "like" ? (
         <g key={`hearts-${reactionKey}`} fill="#fb7185" stroke="#be123c" strokeWidth="1.5" strokeLinejoin="round">
           <g transform="translate(24 8)"><path className="pet-heart pet-heart-1" d="M0 -3c-3-5-9-1-5 4l5 5 5-5c4-5-2-9-5-4z" /></g>
@@ -279,6 +336,9 @@ function useLivePet(initial: PetSnapshot) {
   const [tossCount, setTossCount] = useState(0);
   const [pop, setPop] = useState<FullnessPop | null>(null);
   const [reaction, setReaction] = useState<{ id: number; kind: "like" | "dislike" } | null>(null);
+  const [feedCount, setFeedCount] = useState(0);
+  const [chewing, setChewing] = useState(false);
+  const wasGoneRef = useRef(computePetState({ adoptedAt: initial.adoptedAt, votes: initial.votes }, initial.asOf).isGone);
   const reactionIdRef = useRef(0);
   const popIdRef = useRef(0);
   const toastIdRef = useRef(0);
@@ -298,6 +358,7 @@ function useLivePet(initial: PetSnapshot) {
     progressRef.current = initial.progress;
     const next = computePetState(inputRef.current);
     hpRef.current = next.fullness;
+    wasGoneRef.current = next.isGone;
     setState(next);
     setProgress(initial.progress);
   }, [initial]);
@@ -310,12 +371,16 @@ function useLivePet(initial: PetSnapshot) {
       const lost = hpRef.current - next.fullness;
       hpRef.current = next.fullness;
       setState(next);
-      if (lost > 0 && !next.isGone) {
+      if (next.isGone && !wasGoneRef.current) {
+        // Starved while the page sat open.
+        showToast(eventMessage(initial.name, "died", next, initial.personality) ?? "", "loss", 8000);
+      } else if (lost > 0 && !next.isGone) {
         showToast(`${initial.name} lost ${lost} HP from hunger. Rate a caption to feed them.`, "loss", 5000);
       }
+      wasGoneRef.current = next.isGone;
     }, 30_000);
     return () => window.clearInterval(id);
-  }, [initial.name]);
+  }, [initial.name, initial.personality]);
 
   useEffect(() => {
     const onVote = (event: Event) => {
@@ -324,9 +389,17 @@ function useLivePet(initial: PetSnapshot) {
       const result = applyVote(inputRef.current, vote, vote.at);
       inputRef.current = result.input;
       hpRef.current = result.state.fullness;
+      wasGoneRef.current = result.state.isGone;
       setState(result.state);
       const rushed = isRushedVote(vote);
       if (rushed) setTossCount((count) => count + 1);
+
+      // Every careful caption is a meal: a cookie drops into the pet's mouth.
+      if (!rushed) {
+        setFeedCount((count) => count + 1);
+        setChewing(true);
+        timersRef.current.push(window.setTimeout(() => setChewing(false), 900));
+      }
 
       // Every caption gets a visible reaction, even when the bar is already full.
       const delta = result.state.fullness - before.fullness;
@@ -351,19 +424,29 @@ function useLivePet(initial: PetSnapshot) {
       const parts: string[] = [];
       let tone: PetToast["tone"] = "info";
       let ms = 4500;
-      const eventText = eventMessage(initial.name, result.event);
-      if (delta < 0) {
+      const voice = voiceFor(initial.personality);
+      const eventText = eventMessage(initial.name, result.event, result.state, initial.personality, delta < 0 ? -delta : 0);
+      if (result.event === "died") {
+        tone = "loss";
+        parts.push(eventText ?? "");
+        ms = 9000;
+      } else if (result.event === "setback") {
+        tone = "loss";
+        parts.push(eventText ?? "");
+        ms = 5000;
+      } else if (delta < 0) {
         tone = "loss";
         const seconds = vote.timeToVoteMs === null ? "" : ` (${(vote.timeToVoteMs / 1000).toFixed(1)}s)`;
         parts.push(
           eventText && result.event === "threw-up"
-            ? `${eventText} −${-delta} HP.`
-            : `${initial.name} lost ${-delta} HP: you skipped that caption${seconds} without liking or disliking it.`
+            ? eventText
+            : voice.loss(initial.name, -delta, `you skipped that caption${seconds} without liking or disliking it`)
         );
         ms = result.event === "threw-up" ? 6000 : 3500;
       } else if (eventText) {
-        tone = "good";
+        tone = result.event === "reviving" ? "info" : "good";
         parts.push(eventText);
+        ms = result.event === "revived" ? 7000 : 4500;
       }
       if (unlocked.length) {
         tone = tone === "loss" ? "loss" : "good";
@@ -387,7 +470,7 @@ function useLivePet(initial: PetSnapshot) {
       window.removeEventListener(PET_VOTE_EVENT, onVote);
       timers.forEach((t) => window.clearTimeout(t));
     };
-  }, [initial.name]);
+  }, [initial.name, initial.personality]);
 
   // The pet answers a like or dislike straight away, before the next caption.
   useEffect(() => {
@@ -410,20 +493,23 @@ function useLivePet(initial: PetSnapshot) {
         window.setTimeout(() => setPop((current) => (current?.id === popId ? null : current)), 1300)
       );
 
-      showToast(
-        kind === "like"
-          ? `${initial.name} loves that one! Liking never costs HP.`
-          : `${initial.name} heard you: not a fan. Disliking never costs HP either.`,
-        "good",
-        3200
-      );
+      const voice = voiceFor(initial.personality);
+      showToast(kind === "like" ? voice.like(initial.name) : voice.dislike(initial.name), "good", 3200);
     };
     window.addEventListener(PET_REACT_EVENT, onReact);
     return () => window.removeEventListener(PET_REACT_EVENT, onReact);
-  }, [initial.name]);
+  }, [initial.name, initial.personality]);
 
   const queasy = !state.isSick && !state.isGone && state.rushedVotes >= PET_RULES.queasyFastCount;
-  return { state, toast, throwingUp, celebrating, queasy, tossCount, pop, progress, reaction };
+  // A like or dislike shows on the face while it plays; otherwise chewing after a meal.
+  const emotion: PetEmotion | null = reaction
+    ? reaction.kind === "like"
+      ? "love"
+      : "grumpy"
+    : chewing
+      ? "chew"
+      : null;
+  return { state, toast, throwingUp, celebrating, queasy, tossCount, pop, progress, reaction, emotion, feedCount };
 }
 
 type FullnessPop = { id: number; text: string; tone: "up" | "down" | "fed" | "like" | "dislike" };
@@ -574,17 +660,95 @@ function Wardrobe({
   );
 }
 
+/** While the pet is dead: how many careful captions in a row it has had, out of how many it needs. */
+function RevivalMeter({ progress, needed, large = false }: { progress: number; needed: number; large?: boolean }) {
+  return (
+    <div
+      role="meter"
+      aria-label="Revival"
+      aria-valuemin={0}
+      aria-valuemax={needed}
+      aria-valuenow={progress}
+      aria-valuetext={`${progress} of ${needed} careful captions`}
+    >
+      <div className={`mb-1 flex items-baseline justify-between font-bold uppercase tracking-wide text-[var(--muted)] ${large ? "text-xs" : "text-[10px]"}`}>
+        <span>Revival</span>
+        <span className="tabular-nums">
+          {progress} / {needed}
+        </span>
+      </div>
+      <div className="flex gap-0.5">
+        {Array.from({ length: needed }, (_, i) => (
+          <span
+            key={i}
+            className={`flex-1 rounded-sm ${large ? "h-2.5" : "h-2"} ${
+              i < progress ? "bg-indigo-400" : "bg-[var(--surface-muted)] ring-1 ring-[var(--card-border)]"
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Pick how the pet talks. Cosmetic: it never changes how hard the pet is to keep alive. */
+function PersonalityPicker({
+  name,
+  value,
+  onPick,
+  pending,
+}: {
+  name: string;
+  value: PetPersonalityId;
+  onPick: (id: PetPersonalityId) => void;
+  pending: boolean;
+}) {
+  return (
+    <div className="mt-4 border-t border-[var(--card-border)] pt-4">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 className="text-sm font-bold">Personality</h3>
+        <p className="text-xs text-[var(--muted)]">Changes how {name} talks, nothing else</p>
+      </div>
+      <ul className="grid grid-cols-3 gap-2">
+        {PET_PERSONALITIES.map((personality) => {
+          const active = value === personality.id;
+          return (
+            <li key={personality.id}>
+              <button
+                type="button"
+                disabled={pending}
+                aria-pressed={active}
+                onClick={() => onPick(personality.id)}
+                className={`flex h-full w-full flex-col items-center gap-0.5 rounded-xl border px-1 py-2 text-center text-xs transition-colors hover:bg-[var(--surface-muted)] ${
+                  active ? "border-[var(--accent)] ring-2 ring-[var(--accent)]" : "border-[var(--card-border)]"
+                }`}
+              >
+                <span className="font-semibold">{personality.label}</span>
+                <span className="text-[10px] leading-tight text-[var(--muted)]">{personality.blurb}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** The big card on the home page. */
 export function PetCard({
   pet,
   renameAction,
   accessoryAction,
+  personalityAction,
 }: {
   pet: PetSnapshot;
   renameAction: (formData: FormData) => void | Promise<void>;
   accessoryAction: AccessoryAction;
+  personalityAction: PersonalityAction;
 }) {
-  const { state, toast, throwingUp, celebrating, queasy, tossCount, pop, progress, reaction } = useLivePet(pet);
+  const { state, toast, throwingUp, celebrating, queasy, tossCount, pop, progress, reaction, emotion, feedCount } =
+    useLivePet(pet);
+  const [personality, setPersonality] = useState<PetPersonalityId>(pet.personality);
   const [worn, setWorn] = useState<PetAccessoryId | null>(pet.accessory);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -598,6 +762,19 @@ export function PetCard({
       const result = await accessoryAction(id ?? "");
       if (!result.ok) {
         setWorn(previous);
+        setError(result.message ?? "Something went wrong. Please try again.");
+      }
+    });
+  };
+
+  const pickPersonality = (id: PetPersonalityId) => {
+    const previous = personality;
+    setPersonality(id);
+    setError(null);
+    startTransition(async () => {
+      const result = await personalityAction(id);
+      if (!result.ok) {
+        setPersonality(previous);
         setError(result.message ?? "Something went wrong. Please try again.");
       }
     });
@@ -617,6 +794,8 @@ export function PetCard({
             tossCount={tossCount}
             reaction={reaction?.kind ?? null}
             reactionKey={reaction?.id ?? 0}
+            emotion={emotion}
+            feedKey={feedCount}
           />
         </div>
         <div className="w-full min-w-0 flex-1 space-y-3">
@@ -640,22 +819,24 @@ export function PetCard({
             </details>
           </div>
           <HpMeter value={state.fullness} mood={state.mood} pop={pop} large />
+          {state.revival ? <RevivalMeter progress={state.revival.progress} needed={state.revival.needed} large /> : null}
           <p
             className={`text-sm ${toast ? `rounded-lg border-l-4 bg-[var(--surface-muted)] px-3 py-1.5 ${TOAST_TONE[toast.tone]}` : "text-[var(--muted)]"}`}
             aria-live="polite"
           >
-            {toast ? `${TOAST_MARK[toast.tone]}${toast.text}` : petMessage(pet.name, state)}
+            {toast ? `${TOAST_MARK[toast.tone]}${toast.text}` : petMessage(pet.name, state, personality)}
           </p>
         </div>
       </div>
       <Wardrobe progress={progress} worn={worn} onPick={pick} pending={pending} error={error} />
+      <PersonalityPicker name={pet.name} value={personality} onPick={pickPersonality} pending={pending} />
     </section>
   );
 }
 
 /** The corner pet on a study page: it reacts to every caption you rate. */
 export function PetCorner({ pet }: { pet: PetSnapshot }) {
-  const { state, toast, throwingUp, celebrating, queasy, tossCount, pop, reaction } = useLivePet(pet);
+  const { state, toast, throwingUp, celebrating, queasy, tossCount, pop, reaction, emotion, feedCount } = useLivePet(pet);
   return (
     <div className="pointer-events-none fixed right-3 top-3 z-30 flex w-[15.5rem] flex-col items-end gap-2 sm:right-5 sm:top-4 sm:w-[21rem]">
       <div className="flex w-full items-center gap-3 rounded-2xl border border-[var(--card-border)] bg-[var(--pill-bg)] px-3 py-2 shadow-lg backdrop-blur-sm">
@@ -670,11 +851,14 @@ export function PetCorner({ pet }: { pet: PetSnapshot }) {
             tossCount={tossCount}
             reaction={reaction?.kind ?? null}
             reactionKey={reaction?.id ?? 0}
+            emotion={emotion}
+            feedKey={feedCount}
           />
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <p className="truncate text-base font-bold text-[var(--foreground)]">{pet.name}</p>
           <HpMeter value={state.fullness} mood={state.mood} pop={pop} />
+          {state.revival ? <RevivalMeter progress={state.revival.progress} needed={state.revival.needed} /> : null}
         </div>
       </div>
       <p

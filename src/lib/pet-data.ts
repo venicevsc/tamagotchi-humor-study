@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { PET_RULES, type PetVote } from "@/lib/pet";
 import { equippableAccessory, type PetAccessoryId, type PetProgress } from "@/lib/pet-accessories";
+import { normalizePersonality, type PetPersonalityId } from "@/lib/pet-personality";
 
 /** What the page needs to draw the pet. Plain data, safe to pass to a client component. */
 export type PetSnapshot = {
@@ -10,6 +11,8 @@ export type PetSnapshot = {
   votes: PetVote[];
   /** The accessory being worn (always one that is currently unlocked), or null. */
   accessory: PetAccessoryId | null;
+  /** How the pet talks. Cosmetic only. */
+  personality: PetPersonalityId;
   /** Activity totals that decide which accessories are unlocked. */
   progress: PetProgress;
   /** Server clock when this was loaded, so server and browser first render the same mood. */
@@ -56,7 +59,7 @@ export async function fetchPetSnapshot(
 ): Promise<{ pet: PetSnapshot | null; error: boolean }> {
   const { data: petRow, error: petError } = await supabase
     .from("pets")
-    .select("name, adopted_at, accessory")
+    .select("name, adopted_at, accessory, personality")
     .eq("profile_id", profileId)
     .maybeSingle();
 
@@ -66,12 +69,15 @@ export async function fetchPetSnapshot(
   }
   if (!petRow) return { pet: null, error: false };
 
+  // The whole recent history since adoption: health, death and revival are replayed
+  // from it (see src/lib/pet.ts), so a pet that died stays dead across page loads.
   const { data: voteRows, error: voteError } = await supabase
     .from("study_caption_navigation_events")
     .select("caption_id, created_datetime_utc, time_to_next_caption_ms")
     .eq("profile_id", profileId)
+    .gte("created_datetime_utc", petRow.adopted_at)
     .order("created_datetime_utc", { ascending: false })
-    .limit(PET_RULES.rushWindowSize);
+    .limit(PET_RULES.historyLimit);
 
   if (voteError) {
     console.error("[pet] load recent votes failed", voteError);
@@ -80,14 +86,18 @@ export async function fetchPetSnapshot(
 
   // A caption the participant liked or disliked was answered, not skipped, so it
   // can never count as rushed. If this lookup fails the captions count as skipped.
-  const recentCaptionIds = Array.from(new Set((voteRows ?? []).map((row) => row.caption_id as string)));
+  const oldestVoteAt = (voteRows ?? []).reduce<string | null>(
+    (oldest, row) => (oldest === null || row.created_datetime_utc < oldest ? row.created_datetime_utc : oldest),
+    null
+  );
   const ratedCaptionIds = new Set<string>();
-  if (recentCaptionIds.length) {
+  if (oldestVoteAt) {
     const { data: ratedRows, error: ratedError } = await supabase
       .from("study_caption_vote_events")
       .select("caption_id")
       .eq("profile_id", profileId)
-      .in("caption_id", recentCaptionIds);
+      .gte("created_datetime_utc", oldestVoteAt)
+      .limit(1000);
     if (ratedError) {
       console.error("[pet] load rated captions failed", ratedError);
     }
@@ -107,6 +117,7 @@ export async function fetchPetSnapshot(
         rated: ratedCaptionIds.has(row.caption_id as string),
       })),
       accessory: equippableAccessory(petRow.accessory, progress),
+      personality: normalizePersonality(petRow.personality),
       progress,
       asOf: Date.now(),
     },
