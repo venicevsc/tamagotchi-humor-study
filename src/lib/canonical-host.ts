@@ -40,7 +40,7 @@ export function canonicalRedirects({
     { source: "/", missing, destination: `${site.origin}/`, permanent: false },
     // API routes (including scheduled jobs) and build assets are left alone.
     {
-      source: "/:first((?!api$|_next$)[^/]+)/:rest*",
+      source: "/:first((?!api/|api$|_next/|_next$)[^/]+)/:rest*",
       missing,
       destination: `${site.origin}/:first/:rest*`,
       permanent: false,
