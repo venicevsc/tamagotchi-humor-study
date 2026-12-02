@@ -3,7 +3,6 @@ import { getSupabaseAuthCookieOptions } from "@/lib/supabase/authCookies";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getSupabasePublicEnv } from "@/lib/supabase/env";
-import { canonicalRedirectUrl } from "@/lib/canonical-host";
 
 const publicPolicyRoutes = ["/terms", "/privacy", "/cookies", "/notification-terms", "/sms-terms"];
 const publicRoutes = ["/login", "/auth/login", "/auth/callback"];
@@ -15,15 +14,6 @@ export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.next();
   }
-
-  // Sign-in only works when it starts and ends on the same address.
-  const canonical = canonicalRedirectUrl({
-    requestUrl: request.url,
-    host: request.headers.get("host"),
-    siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
-    vercelEnv: process.env.VERCEL_ENV,
-  });
-  if (canonical) return NextResponse.redirect(canonical, 307);
 
   const response = NextResponse.next({
     request: {

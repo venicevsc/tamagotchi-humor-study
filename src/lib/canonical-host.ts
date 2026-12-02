@@ -3,37 +3,47 @@
 // different addresses (a Vercel deployment link or alias versus the main one),
 // the secret is missing on return and the first sign-in fails. So on production,
 // visitors are moved to the main address before anything else happens.
+//
+// These are next.config.ts redirect rules, so they need no proxy and no imports.
 
-export function canonicalRedirectUrl({
-  requestUrl,
-  host,
+export type CanonicalRedirect = {
+  source: string;
+  missing: Array<{ type: "host"; value: string }>;
+  destination: string;
+  permanent: false;
+};
+
+export function canonicalRedirects({
   siteUrl,
   vercelEnv,
 }: {
-  /** The full URL being requested. */
-  requestUrl: string;
-  /** The Host header the visitor used. */
-  host: string | null;
   siteUrl: string | undefined;
   /** "production" | "preview" | "development" | undefined */
   vercelEnv: string | undefined;
-}): string | null {
+}): CanonicalRedirect[] {
   // Previews and local development keep their own addresses.
-  if (vercelEnv !== "production" || !host || !siteUrl?.trim()) return null;
+  if (vercelEnv !== "production" || !siteUrl?.trim()) return [];
 
   let site: URL;
   try {
     site = new URL(siteUrl.trim());
   } catch {
-    return null;
+    return [];
   }
   // A leftover localhost setting must never send real visitors to their own machine.
-  if (site.hostname === "localhost" || site.hostname === "127.0.0.1") return null;
-  if (site.host.toLowerCase() === host.toLowerCase()) return null;
+  if (site.hostname === "localhost" || site.hostname === "127.0.0.1") return [];
 
-  const target = new URL(requestUrl);
-  target.protocol = site.protocol;
-  target.hostname = site.hostname;
-  target.port = site.port;
-  return target.toString();
+  // Applies only when the Host header is NOT the main one, so it cannot loop.
+  const missing = [{ type: "host" as const, value: site.hostname.split(".").join("\\.") }];
+
+  return [
+    { source: "/", missing, destination: `${site.origin}/`, permanent: false },
+    // API routes (including scheduled jobs) and build assets are left alone.
+    {
+      source: "/:first((?!api$|_next$)[^/]+)/:rest*",
+      missing,
+      destination: `${site.origin}/:first/:rest*`,
+      permanent: false,
+    },
+  ];
 }

@@ -1,35 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canonicalRedirectUrl } from "../src/lib/canonical-host.ts";
+import { canonicalRedirects } from "../src/lib/canonical-host.ts";
 
 const siteUrl = "https://funnystudy-orcin.vercel.app";
-const call = (host, path = "/login?redirectedFrom=%2F", extra = {}) =>
-  canonicalRedirectUrl({ requestUrl: `https://${host}${path}`, host, siteUrl, vercelEnv: "production", ...extra });
 
-test("a deployment link is moved to the main address, keeping path and query", () => {
-  assert.equal(
-    call("funnystudy-e4dr6yudr-venice4.vercel.app"),
-    "https://funnystudy-orcin.vercel.app/login?redirectedFrom=%2F"
-  );
+test("production redirects other addresses to the main one", () => {
+  const rules = canonicalRedirects({ siteUrl, vercelEnv: "production" });
+  assert.equal(rules.length, 2);
+  assert.equal(rules[0].destination, `${siteUrl}/`);
+  assert.equal(rules[1].destination, `${siteUrl}/:first/:rest*`);
+  for (const rule of rules) assert.equal(rule.permanent, false);
 });
 
-test("another production alias is moved too", () => {
-  assert.equal(call("funnystudy-venice4.vercel.app", "/study/3"), "https://funnystudy-orcin.vercel.app/study/3");
+test("the rule excludes the main address, so it cannot loop", () => {
+  const [{ missing }] = canonicalRedirects({ siteUrl, vercelEnv: "production" });
+  assert.equal(missing[0].type, "host");
+  const host = new RegExp(`^${missing[0].value}$`);
+  assert.match("funnystudy-orcin.vercel.app", host);
+  assert.doesNotMatch("funnystudy-venice4.vercel.app", host);
 });
 
-test("the main address is left alone, so there is no redirect loop", () => {
-  assert.equal(call("funnystudy-orcin.vercel.app"), null);
-  assert.equal(call("FunnyStudy-Orcin.vercel.app"), null);
-});
-
-test("previews and local development keep their own address", () => {
-  assert.equal(call("preview.vercel.app", "/", { vercelEnv: "preview" }), null);
-  assert.equal(call("localhost:3002", "/", { vercelEnv: undefined }), null);
+test("previews and local development get no redirects", () => {
+  assert.deepEqual(canonicalRedirects({ siteUrl, vercelEnv: "preview" }), []);
+  assert.deepEqual(canonicalRedirects({ siteUrl, vercelEnv: undefined }), []);
 });
 
 test("a missing, broken or localhost site URL never redirects real visitors", () => {
-  assert.equal(call("a.vercel.app", "/", { siteUrl: undefined }), null);
-  assert.equal(call("a.vercel.app", "/", { siteUrl: "not a url" }), null);
-  assert.equal(call("a.vercel.app", "/", { siteUrl: "http://localhost:3002" }), null);
+  for (const bad of [undefined, "", "not a url", "http://localhost:3002"]) {
+    assert.deepEqual(canonicalRedirects({ siteUrl: bad, vercelEnv: "production" }), []);
+  }
 });

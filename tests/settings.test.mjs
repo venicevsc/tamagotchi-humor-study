@@ -72,7 +72,6 @@ test("browser, server and proxy ignore shared auth cookies and local logout pres
     return new Response(null, { status: 204 });
   };
   const imports = {
-    "@/lib/canonical-host": loadModule("src/lib/canonical-host.ts", {}),
     "@/lib/supabase/authCookies": authCookieModule,
     "@/lib/supabase/env": { getSupabasePublicEnv: () => ({ supabaseUrl, supabasePublicKey: "fixture-public-key" }) },
     "next/headers": { cookies: async () => cookieStore },
@@ -92,7 +91,7 @@ test("browser, server and proxy ignore shared auth cookies and local logout pres
   const server = loadModule("src/lib/supabase/server.ts", imports);
   const browser = loadModule("src/lib/supabase/client.ts", imports);
   const { proxy } = loadModule("proxy.ts", imports);
-  const request = () => ({ nextUrl: { pathname: "/settings", clone: () => new URL("https://fixture.test/settings") }, headers: new Headers(), cookies: cookieStore });
+  const request = () => ({ nextUrl: { pathname: "/settings", clone: () => new URL("https://fixture.test/settings") }, headers: {}, cookies: cookieStore });
   for (const client of [await server.createClient(), browser.createClient()]) {
     assert.equal((await client.auth.getSession()).data.session, null);
   }
@@ -604,13 +603,12 @@ test("Settings and the text opt-in prompt disclose frequency, costs, opt-out and
 test("policy pages are public without an Auth lookup and neighboring routes stay protected", async () => {
   let authLookups = 0;
   const { proxy } = loadModule("proxy.ts", {
-    "@/lib/canonical-host": loadModule("src/lib/canonical-host.ts", {}),
     "@supabase/ssr": { createServerClient: () => ({ auth: { getSession: async () => { authLookups++; return { data: { session: null } }; } } }) },
     "@/lib/supabase/env": { getSupabasePublicEnv: () => ({ supabaseUrl: "https://fixture.test", supabasePublicKey: "fixture" }) },
     "@/lib/supabase/authCookies": { getSupabaseAuthCookieOptions: () => ({}) },
     "next/server": { NextResponse: { next: () => ({ allowed: true }), redirect: (url) => ({ redirected: url.pathname }) } },
   });
-  const request = (path) => ({ nextUrl: { pathname: path, clone: () => new URL(`https://fixture.test${path}`) }, headers: new Headers(), cookies: { get: () => undefined } });
+  const request = (path) => ({ nextUrl: { pathname: path, clone: () => new URL(`https://fixture.test${path}`) }, headers: {}, cookies: { get: () => undefined } });
   const policies = ["terms", "privacy", "cookies", "notification-terms", "sms-terms"];
   for (const path of policies) assert.deepEqual(await proxy(request(`/${path}`)), { allowed: true });
   assert.equal(authLookups, 0);

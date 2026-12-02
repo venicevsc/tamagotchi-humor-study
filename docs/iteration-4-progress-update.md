@@ -41,7 +41,7 @@ only aim for completion.
 
 ### Checking that the changes fix the problem without new confusion
 
-- **Automated:** 36 pet-rule tests, 5 sign-in redirect tests, 29 routing tests, 34 settings tests and
+- **Automated:** 36 pet-rule tests, 4 sign-in redirect tests, 29 routing tests, 34 settings tests and
   6 image tests pass. Type-check and lint have no errors.
 - **Real browser (Edge, headless, against the live Supabase project):** death at 0 / 100, the
   revival meter, setback and revival, survey answers surviving an immediate exit, remembered skips,
