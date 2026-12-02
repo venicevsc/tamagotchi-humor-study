@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import {
   applyVote,
   computePetState,
+  hasAlreadyCounted,
   isRushedVote,
   PET_MAX_HP,
   PET_RULES,
@@ -42,11 +43,16 @@ export const PET_VOTE_EVENT = "funnystudy:pet-vote";
  * `rated` is true when the caption was liked or disliked before moving on. Only
  * skipped captions can count as rushed.
  */
-export function announcePetVote(vote: { timeToVoteMs: number; rated?: boolean }) {
+export function announcePetVote(vote: { captionId?: string; timeToVoteMs: number; rated?: boolean }) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent<PetVote>(PET_VOTE_EVENT, {
-      detail: { at: Date.now(), timeToVoteMs: vote.timeToVoteMs, rated: vote.rated === true },
+      detail: {
+        at: Date.now(),
+        captionId: vote.captionId,
+        timeToVoteMs: vote.timeToVoteMs,
+        rated: vote.rated === true,
+      },
     })
   );
 }
@@ -55,9 +61,14 @@ export function announcePetVote(vote: { timeToVoteMs: number; rated?: boolean })
 export const PET_REACT_EVENT = "funnystudy:pet-react";
 export type PetReactionKind = "like" | "dislike" | "clear";
 
-export function announcePetReaction(kind: PetReactionKind) {
+/** Which caption was reacted to, and whether it had been rated before this visit. */
+export type PetReactionDetail = { captionId?: string; alreadyRated?: boolean };
+
+export function announcePetReaction(kind: PetReactionKind, detail: PetReactionDetail = {}) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent<{ kind: PetReactionKind }>(PET_REACT_EVENT, { detail: { kind } }));
+  window.dispatchEvent(
+    new CustomEvent<{ kind: PetReactionKind } & PetReactionDetail>(PET_REACT_EVENT, { detail: { kind, ...detail } })
+  );
 }
 
 const BODY_COLOR: Record<PetMood, string> = {
@@ -323,7 +334,13 @@ export function PetCreature({
 type PetToast = { id: number; text: string; tone: "loss" | "good" | "info" };
 
 function useLivePet(initial: PetSnapshot) {
-  const inputRef = useRef<PetInput>({ adoptedAt: initial.adoptedAt, votes: initial.votes });
+  const inputRef = useRef<PetInput>({
+    adoptedAt: initial.adoptedAt,
+    votes: initial.votes,
+    settledCaptionIds: initial.settledCaptionIds,
+  });
+  // Captions first rated while this page has been open, for the unlock count.
+  const newlyRatedRef = useRef(new Set<string>());
   const progressRef = useRef<PetProgress>(initial.progress);
   const hpRef = useRef(computePetState({ adoptedAt: initial.adoptedAt, votes: initial.votes }, initial.asOf).fullness);
   const [state, setState] = useState(() =>
@@ -354,7 +371,12 @@ function useLivePet(initial: PetSnapshot) {
 
   // A fresh page load hands us fresh data; start over from it.
   useEffect(() => {
-    inputRef.current = { adoptedAt: initial.adoptedAt, votes: initial.votes };
+    inputRef.current = {
+      adoptedAt: initial.adoptedAt,
+      votes: initial.votes,
+      settledCaptionIds: initial.settledCaptionIds,
+    };
+    newlyRatedRef.current.clear();
     progressRef.current = initial.progress;
     const next = computePetState(inputRef.current);
     hpRef.current = next.fullness;
@@ -385,6 +407,15 @@ function useLivePet(initial: PetSnapshot) {
   useEffect(() => {
     const onVote = (event: Event) => {
       const vote = (event as CustomEvent<PetVote>).detail;
+      // A caption that has had its turn changes nothing: no food, no HP, no fling.
+      if (vote.captionId && hasAlreadyCounted(inputRef.current, vote.captionId)) {
+        const seenId = ++popIdRef.current;
+        setPop({ id: seenId, text: "seen", tone: "dislike" });
+        timersRef.current.push(
+          window.setTimeout(() => setPop((current) => (current?.id === seenId ? null : current)), 1300)
+        );
+        return;
+      }
       const before = computePetState(inputRef.current, vote.at);
       const result = applyVote(inputRef.current, vote, vote.at);
       inputRef.current = result.input;
@@ -412,13 +443,6 @@ function useLivePet(initial: PetSnapshot) {
       timersRef.current.push(
         window.setTimeout(() => setPop((current) => (current?.id === popId ? null : current)), 1300)
       );
-
-      // Another caption done: check whether it just earned an accessory.
-      const progressBefore = progressRef.current;
-      const progressAfter = { ...progressBefore, captionsRated: progressBefore.captionsRated + 1 };
-      progressRef.current = progressAfter;
-      setProgress(progressAfter);
-      const unlocked = newlyUnlocked(progressBefore, progressAfter);
 
       // One message per caption, loss first: say how much HP went and why.
       const parts: string[] = [];
@@ -448,11 +472,6 @@ function useLivePet(initial: PetSnapshot) {
         parts.push(eventText);
         ms = result.event === "revived" ? 7000 : 4500;
       }
-      if (unlocked.length) {
-        tone = tone === "loss" ? "loss" : "good";
-        parts.push(`New to wear: ${unlocked.map((a) => a.label).join(", ")}! Pick it on the home page.`);
-        ms = Math.max(ms, 7000);
-      }
       if (parts.length) showToast(parts.join(" "), tone, ms);
 
       if (result.event === "threw-up") {
@@ -475,10 +494,30 @@ function useLivePet(initial: PetSnapshot) {
   // The pet answers a like or dislike straight away, before the next caption.
   useEffect(() => {
     const onReact = (event: Event) => {
-      const { kind } = (event as CustomEvent<{ kind: PetReactionKind }>).detail;
+      const { kind, captionId, alreadyRated } = (
+        event as CustomEvent<{ kind: PetReactionKind } & PetReactionDetail>
+      ).detail;
+      const countRated = (change: 1 | -1) => {
+        const before = progressRef.current;
+        const after = { ...before, captionsRated: Math.max(0, before.captionsRated + change) };
+        progressRef.current = after;
+        setProgress(after);
+        return newlyUnlocked(before, after);
+      };
+
       if (kind === "clear") {
         setReaction(null);
+        // Taking back a rating made on this visit takes it off the unlock count.
+        if (captionId && newlyRatedRef.current.delete(captionId)) countRated(-1);
         return;
+      }
+
+      // Only a caption rated for the first time moves the pet's unlocks on.
+      const isNew = Boolean(captionId) && !alreadyRated && !newlyRatedRef.current.has(captionId!);
+      let unlocked: ReturnType<typeof newlyUnlocked> = [];
+      if (isNew) {
+        newlyRatedRef.current.add(captionId!);
+        unlocked = countRated(1);
       }
 
       const id = ++reactionIdRef.current;
@@ -494,7 +533,21 @@ function useLivePet(initial: PetSnapshot) {
       );
 
       const voice = voiceFor(initial.personality);
-      showToast(kind === "like" ? voice.like(initial.name) : voice.dislike(initial.name), "good", 3200);
+      const repeat = Boolean(captionId) && (alreadyRated || hasAlreadyCounted(inputRef.current, captionId!));
+      const said = repeat
+        ? `${initial.name} has had this one already, so it doesn't count again.`
+        : kind === "like"
+          ? voice.like(initial.name)
+          : voice.dislike(initial.name);
+      if (unlocked.length) {
+        showToast(
+          `${said} New to wear: ${unlocked.map((a) => a.label).join(", ")}! Pick it on the home page.`,
+          "good",
+          7000
+        );
+      } else {
+        showToast(said, repeat ? "info" : "good", 3200);
+      }
     };
     window.addEventListener(PET_REACT_EVENT, onReact);
     return () => window.removeEventListener(PET_REACT_EVENT, onReact);

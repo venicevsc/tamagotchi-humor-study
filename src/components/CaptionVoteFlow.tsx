@@ -590,6 +590,13 @@ export function CaptionVoteFlow({
   const currentVoteKind: VoteKind = (currentVoteKey && voteKinds[currentVoteKey]) || "like";
   const hasCurrentLike = hasCurrentVote && currentVoteKind === "like";
   const hasCurrentDislike = hasCurrentVote && currentVoteKind === "dislike";
+  // Rated on an earlier visit, or rated and already moved past in this one.
+  const isRepeatCaption = Boolean(
+    current &&
+      (current.isLiked ||
+        current.isDisliked ||
+        (hasCurrentVote && currentVoteKey && currentVoteKey in sessionStudyStats.navigationTimeMsByKey))
+  );
   const likeBurstToken =
     heartBurst.voteKey === currentVoteKey && heartBurst.kind === "like" ? heartBurst.token : 0;
   const dislikeBurstToken =
@@ -1023,6 +1030,7 @@ export function CaptionVoteFlow({
       // Every caption you move past feeds the study pet (see src/lib/pet.ts).
       const navigationVoteStatus = navigationVoteKey ? voteStatuses[navigationVoteKey] : null;
       announcePetVote({
+        captionId: navigationTarget.id,
         timeToVoteMs: eventDetails.timeToNextCaptionMs,
         rated: navigationVoteStatus === "saved" || navigationVoteStatus === "saving",
       });
@@ -1400,7 +1408,7 @@ export function CaptionVoteFlow({
             setVoteStatus(voteKey, null);
             setVoteKind(voteKey, null);
             forgetLikedTime(voteKey);
-            announcePetReaction("clear");
+            announcePetReaction("clear", { captionId: voteTarget.id });
             resetVoteTimer();
           })
           .catch((err) => {
@@ -1432,7 +1440,10 @@ export function CaptionVoteFlow({
       setVoteKind(voteKey, kind);
       triggerReactionBurst(voteKey, kind);
       // The pet reacts at once; it does not wait for the save to come back.
-      announcePetReaction(kind);
+      announcePetReaction(kind, {
+        captionId: voteTarget.id,
+        alreadyRated: switching || Boolean(voteTarget.isLiked || voteTarget.isDisliked),
+      });
 
       const run = async (): Promise<{ ok: boolean; error?: string; keptPrevious?: boolean }> => {
         if (switching) {
@@ -1531,6 +1542,39 @@ export function CaptionVoteFlow({
 
   const handleHeartVote = useCallback(() => castVote("like"), [castVote]);
   const handleDislikeVote = useCallback(() => castVote("dislike"), [castVote]);
+
+  // L likes and D dislikes the caption on screen, to go with the arrow keys.
+  useEffect(() => {
+    if (isStartPageVisible || isShowingCompletionPage || participation?.ended_at) {
+      return;
+    }
+
+    const handleReactionKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.repeat ||
+        shouldIgnoreKeyboardNavigationTarget(event.target)
+      ) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+
+      if (key === "l") {
+        event.preventDefault();
+        handleHeartVote();
+      } else if (key === "d") {
+        event.preventDefault();
+        handleDislikeVote();
+      }
+    };
+
+    window.addEventListener("keydown", handleReactionKey);
+    return () => window.removeEventListener("keydown", handleReactionKey);
+  }, [handleDislikeVote, handleHeartVote, isShowingCompletionPage, isStartPageVisible, participation?.ended_at]);
 
   const handleCardDoubleTapHeart = useCallback(() => {
     if (
@@ -1721,6 +1765,7 @@ export function CaptionVoteFlow({
                       dislikeBurstToken={dislikeBurstToken}
                       hasCurrentDislike={hasCurrentDislike}
                       hasCurrentLike={hasCurrentLike}
+                      isRepeat={isRepeatCaption}
                       isVotePending={isCurrentVoteSaving || isCurrentVoteRemoving}
                       likeBurstToken={likeBurstToken}
                       onDislike={handleDislikeVote}
@@ -1745,6 +1790,7 @@ export function CaptionVoteFlow({
               hasCurrentDislike={hasCurrentDislike}
               hasCurrentLike={hasCurrentLike}
               isPending={isCurrentVoteSaving || isCurrentVoteRemoving}
+              isRepeat={isRepeatCaption}
               likeBurstToken={likeBurstToken}
               onDislike={handleDislikeVote}
               onHeart={handleHeartVote}
@@ -1924,11 +1970,20 @@ function ReactionButton({
 
 const REACTION_HINT =
   "Like or dislike each caption. Skipping past quickly without one costs your pet HP.";
+const REPEAT_HINT = "You've rated this one before, so it won't count for your pet again.";
+
+/** Shown only where there is a mouse or trackpad, so most likely a keyboard too. */
+function KeyboardHint() {
+  return (
+    <span className="hidden [@media(pointer:fine)]:block">Keys: L like · D dislike · ↓ next · ↑ back</span>
+  );
+}
 
 function CaptionActionRow({
   dislikeBurstToken,
   hasCurrentDislike,
   hasCurrentLike,
+  isRepeat,
   isVotePending,
   likeBurstToken,
   onDislike,
@@ -1937,6 +1992,7 @@ function CaptionActionRow({
   dislikeBurstToken: number;
   hasCurrentDislike: boolean;
   hasCurrentLike: boolean;
+  isRepeat: boolean;
   isVotePending: boolean;
   likeBurstToken: number;
   onDislike: () => void;
@@ -1960,7 +2016,10 @@ function CaptionActionRow({
         onPress={onDislike}
         size="inline"
       />
-      <p className="min-w-0 flex-1 text-left text-xs leading-snug text-[var(--soft)]">{REACTION_HINT}</p>
+      <p className="min-w-0 flex-1 text-left text-xs leading-snug text-[var(--soft)]">
+        {isRepeat ? REPEAT_HINT : REACTION_HINT}
+        <KeyboardHint />
+      </p>
     </div>
   );
 }
@@ -1971,6 +2030,7 @@ function VoteButtonBar({
   hasCurrentDislike,
   hasCurrentLike,
   isPending,
+  isRepeat,
   likeBurstToken,
   onDislike,
   onHeart,
@@ -1981,6 +2041,7 @@ function VoteButtonBar({
   hasCurrentDislike: boolean;
   hasCurrentLike: boolean;
   isPending: boolean;
+  isRepeat: boolean;
   likeBurstToken: number;
   onDislike: () => void;
   onHeart: () => void;
@@ -2022,7 +2083,10 @@ function VoteButtonBar({
                   onPress={onDislike}
                 />
               </div>
-              <p className="text-center text-[11px] leading-snug text-[var(--soft)]">{REACTION_HINT}</p>
+              <p className="text-center text-[11px] leading-snug text-[var(--soft)]">
+                {isRepeat ? REPEAT_HINT : REACTION_HINT}
+                <KeyboardHint />
+              </p>
             </>
           ) : null}
         </div>

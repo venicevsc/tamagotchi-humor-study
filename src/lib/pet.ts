@@ -12,6 +12,8 @@
 //     disliking a caption is an answer, not a skip, so it never costs HP.
 //   * A dead pet is not gone for good, but it is not one caption away either: it
 //     needs 10 careful captions in a row, and a rushed one starts the count again.
+//   * Each caption counts once. Seeing one again after it has fed the pet, or after
+//     rating it earlier, changes nothing: no HP, no food, no revival progress.
 //
 // The one-second line comes from the real navigation events in the course copy of
 // the database (51,576 of them). The median time on a caption there is over two
@@ -60,12 +62,16 @@ export type PetVote = {
    * through without reacting can make the pet sick.
    */
   rated?: boolean;
+  /** Which caption it was, so the same one is not counted twice. */
+  captionId?: string;
 };
 
 export type PetInput = {
   adoptedAt: string | number;
   /** Recent votes in any order. */
   votes: readonly PetVote[];
+  /** Captions rated before the loaded history began; they never count again. */
+  settledCaptionIds?: readonly string[];
 };
 
 export type PetState = {
@@ -92,12 +98,17 @@ function toMs(value: string | number): number {
   return typeof value === "number" ? value : Date.parse(value);
 }
 
-type ReplayVote = { at: number; timeToVoteMs: number | null; rated: boolean };
+type ReplayVote = { at: number; timeToVoteMs: number | null; rated: boolean; captionId?: string };
 
 function sortedVotes(input: PetInput): ReplayVote[] {
   const adoptedMs = toMs(input.adoptedAt);
   return input.votes
-    .map((vote) => ({ at: toMs(vote.at), timeToVoteMs: vote.timeToVoteMs, rated: vote.rated === true }))
+    .map((vote) => ({
+      at: toMs(vote.at),
+      timeToVoteMs: vote.timeToVoteMs,
+      rated: vote.rated === true,
+      captionId: vote.captionId,
+    }))
     // Captions from before adoption can neither feed nor hurt this pet.
     .filter((vote) => Number.isFinite(vote.at) && vote.at >= adoptedMs)
     .sort((a, b) => a.at - b.at)
@@ -111,6 +122,15 @@ export function isRushed(timeToVoteMs: number | null): boolean {
 /** A caption is rushed when it was skipped past quickly without a like or dislike. */
 export function isRushedVote(vote: { timeToVoteMs: number | null; rated?: boolean }): boolean {
   return vote.rated !== true && isRushed(vote.timeToVoteMs);
+}
+
+/**
+ * Has this caption already had its one turn? True when it was rated before the
+ * loaded history, or already fed the pet within it.
+ */
+export function hasAlreadyCounted(input: PetInput, captionId: string): boolean {
+  if (input.settledCaptionIds?.includes(captionId)) return true;
+  return sortedVotes(input).some((vote) => vote.captionId === captionId && !isRushedVote(vote));
 }
 
 export function computePetState(input: PetInput, now: string | number | Date = Date.now()): PetState {
@@ -136,7 +156,16 @@ export function computePetState(input: PetInput, now: string | number | Date = D
     lifeVotes = [];
   };
 
+  // Captions that have had their turn.
+  const counted = new Set<string>(input.settledCaptionIds);
+
   for (const vote of sortedVotes(input)) {
+    if (vote.captionId) {
+      if (counted.has(vote.captionId)) continue;
+      // A skipped caption has not had its turn yet: reading it later still counts.
+      if (!isRushedVote(vote)) counted.add(vote.captionId);
+    }
+
     if (alive && vote.at - lastFedMs >= goneMs) die("starved");
 
     if (alive) {
@@ -213,6 +242,7 @@ export function applyVote(
   const before = computePetState(input, nowMs);
   const next: PetInput = {
     adoptedAt: input.adoptedAt,
+    settledCaptionIds: input.settledCaptionIds,
     votes: [...sortedVotes(input), vote].slice(-PET_RULES.historyLimit),
   };
   const state = computePetState(next, nowMs);

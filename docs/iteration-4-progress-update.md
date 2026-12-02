@@ -1,7 +1,7 @@
 # Semester Project, Part 5: Iteration 4 progress update
 
 **Application:** funnystudy (the Humor Study participant app), with the Study Pet upgrade
-**Deployed URL:** `<paste your Vercel production URL here>`
+**Deployed URL:** https://funnystudy-orcin.vercel.app
 **How to review:** sign in with Google, adopt a pet on the home page, open a study, and try the
 demo script at the bottom.
 
@@ -11,83 +11,77 @@ A funnystudy participant who lacks the motivation to put effort into rating capt
 nothing rewards the effort. The jokes may not match their interests, so they mass-skip, or they
 only aim for completion.
 
-How this iteration serves that user:
+## How the pet motivates this user to rate more captions
 
-- **Skipping now has a real consequence they can see.** Before, the HP bar could never reach 0, so
-  mass-skipping cost almost nothing. Now it can kill the pet, and the pet can only be brought back
-  by actually engaging, which is the behavior the study needs.
-- **They always have an honest alternative to skipping.** Like or dislike never costs HP, so
-  someone who does not find a joke funny can say so instead of scrolling past.
-- **More reasons to care about the pet.** A personality, new emotions and a feeding animation make
-  the pet feel like theirs, so keeping it alive means something.
-- **Less friction before they reach the study.** The survey no longer keeps coming back.
+| Feature | Why it makes them rate |
+|---|---|
+| Wardrobe with locked milestones | Gives a visible goal ("Rate 3 more captions" for the bow tie). Items unlock only by liking or disliking **new** captions, so skipping or re-tapping old ones earns nothing. |
+| HP that can reach 0, and death | Mass-skipping now has a visible cost. Ten rushed skips in a row kills the pet. |
+| Revival takes 10 careful captions | The way to get the pet back is the behavior the study needs: slowing down or rating. |
+| Like **and** dislike | Someone who does not find a joke funny has an honest answer that costs nothing, instead of skipping. |
+| Personalities, emotions, feeding | Each rating gets an immediate, personal reaction, so rating feels like interacting with something. |
+| Keyboard shortcuts | Rating takes one keypress, the same effort as skipping, so there is less reason to skip. |
+| Each caption counts once | Progress only comes from new captions, which is what the study needs data on. |
+
+## Third Product Manager review (the feedback behind this iteration)
+
+> "I really like the direction you're taking this in! The pet system is a creative way to give
+> users an incentive to keep rating captions", with particular praise for the wardrobe and locked
+> milestones. The PM asked for the five things below.
 
 ## What changed after Iteration 3
 
-### Feedback from my own testing of Iteration 3 (and the changes it led to)
-
-| Issue found in Iteration 3 | What I changed |
+| PM feedback | What I changed |
 |---|---|
-| The HP bar occasionally could not reach 0. | Found the cause: rush damage was only counted over the last 10 captions, which capped the loss at 80 HP, so a pet could only ever bottom out at 20 / 100 from rushing. The rules now replay the whole recent history (up to 300 captions since adoption). Ten rushed captions in a row take HP to exactly 0 and the pet dies. A pet also dies if it goes 72 hours without a caption. Verified in a real browser: HP reads "0 / 100". |
-| The user survey is required repeatedly, even after completion. | Reproduced and fixed two real causes. (1) The last answer was only saved after a 3.6 second "undo" delay, so leaving the page right after "All set" lost it and the survey came back. The last answer is now saved immediately. (2) Skipped questions were forgotten at every sign-in. Skips (survey and notification choices) are now remembered for 30 days per user. |
-| Add a consequence to dying, so more effort is needed to bring the pet back. | A dead pet is no longer revived by a single caption. It needs 10 careful captions in a row, shown as a "Revival 3 / 10" meter. A rushed caption starts the count over, and a like or dislike always counts as careful. Revival is derived from the saved caption history, so it survives a page reload. |
-| Add more interactive features to supplement accessorizing: personalities, more emotions, feeding visual. | **Personalities:** Cheerful, Sassy and Sleepy, chosen on the home page. They change how the pet talks about likes, dislikes, HP loss, death and revival. They never change how hard the pet is to keep alive. **Emotions:** heart eyes when you like a caption, a grumpy frown when you dislike one, chewing after a meal, plus a ghost with a halo when dead. **Feeding visual:** a cookie drops into the pet's mouth for every careful caption, including the ones that revive it. |
+| **Login:** I still have to sign in twice because the first attempt fails. | Found the cause: the sign-in secret is stored in a cookie on the address you start from, but Google returned everyone to `funnystudy-orcin.vercel.app`. Starting from any other address (such as the deployment link I had submitted) lost the cookie, so the first attempt failed and the second, now on the main address, worked. The production site now moves visitors to the main address before sign-in starts. |
+| **Pet mechanics:** HP can reach 0, the repeated survey is fixed, and there are consequences. | Rush damage was only counted over the last 10 captions, which stopped HP at 20. The rules now replay the recent history, so HP reaches exactly 0 and the pet dies (also after 72 hours without a caption). Reviving needs 10 careful captions in a row, and a rushed one starts over. The survey no longer repeats: the last answer saves immediately (it used to be lost if you left within 3.6 seconds) and skipped questions are remembered for 30 days. |
+| **More interactions:** personalities, emotions, feeding animations. | Cheerful, Sassy and Sleepy personalities (they change how the pet talks, never how hard it is to keep alive); heart eyes, grumpy, chewing and ghost faces; a cookie that drops into the pet's mouth for each careful caption. |
+| **Keyboard shortcuts** for liking and disliking. | `L` likes and `D` dislikes, next to the existing up and down arrows. A key hint appears under the buttons on devices with a mouse. |
+| **Previously rated captions** come round again and raise HP a second time. | Each caption now counts once. Seeing it again gives no HP, no food, no revival progress and no unlock progress, and racing past it costs nothing. A note under the buttons says "You've rated this one before, so it won't count for your pet again." Wardrobe progress now counts captions liked or disliked, one each. |
 
 ### Checking that the changes fix the problem without new confusion
 
-- **Automated:** 31 pet-rule tests, 29 routing tests, 34 settings tests and 6 image tests pass.
-  New tests cover dying at exactly 10 rushed captions, surviving at 9, rated captions never killing
-  the pet, revival needing 10 in a row, the setback reset, starvation and revival, and each
-  personality's voice. Type-check and lint are clean.
-- **Real browser (Edge, headless, against the live Supabase project):** 14 pet checks and 2 survey
-  checks, all passing. The pet is rushed to 0 HP and the death is announced, one careful caption
-  gives "1 / 10", a rushed one resets it to "0 / 10", ten careful ones revive it, the HP after a
-  reload matches the live HP, and hearts or a thumbs-down bubble appear on like and dislike. The
-  survey test answers every question and leaves instantly (no answer lost), and a skip cookie lasts
-  30 days and holds for a returning visitor.
-- **Confusing behavior I changed on purpose:** two older tests asserted "a fresh login clears
-  skips". That was the original design, so I updated them to the new behavior rather than
-  working around them.
-- **Known limits:** the dead pet is briefly enlarged for about 3 seconds after dying, because it
-  reuses the "throwing up" grow effect. Starvation takes 72 real hours, so the PM can only see it
-  through the rush path or the unit tests.
+- **Automated:** 36 pet-rule tests, 5 sign-in redirect tests, 29 routing tests, 34 settings tests and
+  6 image tests pass. Type-check and lint have no errors.
+- **Real browser (Edge, headless, against the live Supabase project):** death at 0 / 100, the
+  revival meter, setback and revival, survey answers surviving an immediate exit, remembered skips,
+  `L` and `D` voting, and revisited captions changing neither HP nor the unlock count.
+- **Behavior I changed on purpose:** accessory milestones used to count every caption moved past,
+  including skipped ones. They now count only captions liked or disliked, so progress already shown
+  may be lower than before.
+- **Known limits:** a participant who has rated every caption in the open studies cannot feed the
+  pet until there are new ones. Starvation takes 72 real hours, so it is only covered by tests.
 
 ## Fourth Product Manager review
 
 > **Fill this in after the demo.** Per the rubric this has to be your real session.
 
 - Date of the Feedback Session: `<date>`
-- What I demonstrated: the pet dying at 0 HP, the revival meter and setback, personalities,
-  emotions and the feeding animation, and the survey fix.
+- What I demonstrated: one-step sign-in, the pet dying and being revived, `L` and `D` shortcuts,
+  repeat captions not counting, personalities and feeding.
 - PM feedback: `<paste the PM's comments>`
 
 ## Changes planned for the next iteration
 
-These come from the review above plus problems I noticed while building this. Re-order them once
-the fourth review is in.
+These come from the review above plus problems noticed while building this. Re-order them once the
+fourth review is in.
 
-1. **Warn before death.** Today the only warning is the "sick" state at 5 rushed captions. Add a
-   clear "critical" state and banner when HP drops below 30, so a participant is never surprised
-   by a death.
-2. **Tune the revival cost with the PM.** 10 careful captions was my first guess. Check whether it
-   feels like real effort without being a chore, and whether it should scale with how many times
-   the pet has died.
-3. **Remind people before the pet starves.** The app already supports email and SMS notification
-   choices, so use them for "Pip is getting hungry" before the 72 hour cutoff. This targets the
-   original problem directly: the user who forgets to come back.
-4. **Choose a personality when adopting.** It is only on the home page now, so new participants
-   will not see it until they scroll past the pet.
-5. **Keyboard shortcuts for like and dislike.** Arrow keys navigate but only a click or tap can
-   react, so fast keyboard users are pushed back towards skipping.
-6. **Show deaths and revivals as a visible history** (for example "Pip has died 2 times"), so the
-   consequence has some lasting weight.
+1. **Warn before death.** The only warning today is the "sick" state at 5 rushed captions. Add a
+   clear "critical" state below 30 HP so a death is never a surprise.
+2. **Handle running out of new captions.** Since each caption counts once, decide with the PM what
+   keeps a pet alive for someone who has rated everything (pause hunger, or a small daily snack).
+3. **Remind people before the pet starves,** using the email and SMS notification choices the app
+   already collects. This targets the participant who forgets to come back.
+4. **Show progress to the next unlock during a study,** not only on the home page, to strengthen
+   the milestone motivation the PM liked.
+5. **Choose a personality when adopting,** so new participants discover it.
+6. **Tune the revival cost** (10 careful captions was a first guess).
 
 ## Demo script for the PM
 
-1. Sign in, adopt a pet, and pick a personality on the home page.
-2. Open a study and press the down arrow quickly about 10 times without liking or disliking
-   anything. HP falls by 10 each time, the pet throws up at 5, and at 10 it dies.
-3. Rate captions slowly, or like and dislike them. Watch the revival meter and the cookie drop.
-   Skip one quickly and the meter starts over.
-4. After 10 careful captions the pet comes back.
-5. Like a caption (heart eyes) and dislike one (frown) to see the emotions.
+1. Open the deployed URL and sign in once with Google.
+2. Adopt a pet and pick a personality.
+3. In a study, press `L` or `D` on a few captions and watch the reaction.
+4. Go back up to a caption you rated: the note says it will not count again.
+5. Press the down arrow quickly about 10 times on new captions: the pet throws up at 5 and dies at 10.
+6. Rate slowly to revive it, and watch the revival meter.

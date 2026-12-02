@@ -9,6 +9,8 @@ export type PetSnapshot = {
   name: string;
   adoptedAt: string;
   votes: PetVote[];
+  /** Captions rated before the loaded history, which must not count again. */
+  settledCaptionIds: string[];
   /** The accessory being worn (always one that is currently unlocked), or null. */
   accessory: PetAccessoryId | null;
   /** How the pet talks. Cosmetic only. */
@@ -21,13 +23,18 @@ export type PetSnapshot = {
 
 export const PET_NAME_MAX_LENGTH = 20;
 
-/** Totals that unlock accessories. Own rows only, thanks to row-level security. */
+/**
+ * Totals that unlock accessories. Own rows only, thanks to row-level security.
+ * `captionsRated` counts captions liked or disliked, one per caption however often
+ * it comes round again (caption_votes holds one row per person and caption).
+ */
 export async function fetchPetProgress(supabase: SupabaseClient, profileId: string): Promise<PetProgress | null> {
   const [captions, studies] = await Promise.all([
     supabase
-      .from("study_caption_navigation_events")
-      .select("id", { count: "exact", head: true })
-      .eq("profile_id", profileId),
+      .from("caption_votes")
+      .select("caption_id", { count: "exact", head: true })
+      .eq("profile_id", profileId)
+      .eq("is_from_study", true),
     supabase
       .from("study_participations")
       .select("study_id", { count: "exact", head: true })
@@ -84,25 +91,32 @@ export async function fetchPetSnapshot(
     return { pet: null, error: true };
   }
 
-  // A caption the participant liked or disliked was answered, not skipped, so it
-  // can never count as rushed. If this lookup fails the captions count as skipped.
-  const oldestVoteAt = (voteRows ?? []).reduce<string | null>(
-    (oldest, row) => (oldest === null || row.created_datetime_utc < oldest ? row.created_datetime_utc : oldest),
-    null
-  );
-  const ratedCaptionIds = new Set<string>();
-  if (oldestVoteAt) {
-    const { data: ratedRows, error: ratedError } = await supabase
-      .from("study_caption_vote_events")
-      .select("caption_id")
-      .eq("profile_id", profileId)
-      .gte("created_datetime_utc", oldestVoteAt)
-      .limit(1000);
-    if (ratedError) {
-      console.error("[pet] load rated captions failed", ratedError);
-    }
-    (ratedRows ?? []).forEach((row) => ratedCaptionIds.add(row.caption_id as string));
+  // When each caption was first liked or disliked. A caption answered by the time
+  // it was moved past was not skipped, so it can never count as rushed. If this
+  // lookup fails the captions count as skipped.
+  const { data: ratedRows, error: ratedError } = await supabase
+    .from("study_caption_vote_events")
+    .select("caption_id, created_datetime_utc")
+    .eq("profile_id", profileId)
+    .order("created_datetime_utc", { ascending: false })
+    .limit(1000);
+  if (ratedError) {
+    console.error("[pet] load rated captions failed", ratedError);
   }
+  const firstRatedAt = new Map<string, number>();
+  (ratedRows ?? []).forEach((row) => {
+    const id = row.caption_id as string;
+    const at = Date.parse(row.created_datetime_utc);
+    firstRatedAt.set(id, Math.min(at, firstRatedAt.get(id) ?? at));
+  });
+
+  // Ratings from before the loaded history (before adoption, or further back than
+  // we load) mark captions that have already had their turn.
+  const historyIsFull = (voteRows ?? []).length >= PET_RULES.historyLimit;
+  const historyStart = historyIsFull
+    ? Math.min(...(voteRows ?? []).map((row) => Date.parse(row.created_datetime_utc))) - PET_RULES.sickMemoryMs
+    : Date.parse(petRow.adopted_at);
+  const settledCaptionIds = [...firstRatedAt].filter(([, at]) => at < historyStart).map(([id]) => id);
 
   // If the totals can not be read, show the pet bare rather than guess what is unlocked.
   const progress = (await fetchPetProgress(supabase, profileId)) ?? { captionsRated: 0, studiesCompleted: 0 };
@@ -114,8 +128,13 @@ export async function fetchPetSnapshot(
       votes: (voteRows ?? []).map((row) => ({
         at: row.created_datetime_utc,
         timeToVoteMs: row.time_to_next_caption_ms,
-        rated: ratedCaptionIds.has(row.caption_id as string),
+        // The vote is saved just before moving on, but allow for it landing late.
+        rated:
+          (firstRatedAt.get(row.caption_id as string) ?? Infinity) <=
+          Date.parse(row.created_datetime_utc) + 5000,
+        captionId: row.caption_id as string,
       })),
+      settledCaptionIds,
       accessory: equippableAccessory(petRow.accessory, progress),
       personality: normalizePersonality(petRow.personality),
       progress,

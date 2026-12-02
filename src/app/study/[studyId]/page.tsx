@@ -146,7 +146,7 @@ export default async function NumericStudyPage({
   return (
     <div
       id="numeric-study-root"
-      className={`relative flex h-[100svh] min-h-[100svh] flex-col overflow-hidden px-4 pb-3 text-[var(--foreground)] sm:px-6 sm:py-4 ${pet ? "pt-[6.5rem]" : "pt-3"}`}
+      className={`relative flex h-[100svh] min-h-[100svh] flex-col overflow-hidden px-4 pb-3 text-[var(--foreground)] sm:px-6 sm:pb-4 ${pet ? "pt-[6.5rem] sm:pt-11" : "pt-3 sm:pt-4"}`}
     >
       {studyResult.study.is_private === true ? (
         <PrivateStudyDisclaimer key={`${user.id}:${studyResult.study.id}`} />

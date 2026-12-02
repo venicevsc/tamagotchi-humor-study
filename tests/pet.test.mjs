@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyVote, computePetState, PET_MAX_HP, PET_RULES } from "../src/lib/pet.ts";
+import { applyVote, computePetState, hasAlreadyCounted, PET_MAX_HP, PET_RULES } from "../src/lib/pet.ts";
 import { eventMessage, normalizePersonality, PET_PERSONALITIES, petMessage } from "../src/lib/pet-personality.ts";
 
 const HOUR = 60 * 60 * 1000;
@@ -259,4 +259,57 @@ test("event messages stay quiet for none and explain deaths and revival", () => 
   assert.match(eventMessage("Pip", "died", dead), /bring them back/);
   assert.match(eventMessage("Pip", "reviving", { ...dead, revival: { progress: 3, needed: 10 } }), /3 \/ 10/);
   assert.match(eventMessage("Pip", "threw-up", dead, "cheerful", 20), /20 HP/);
+});
+
+// --- each caption counts once -------------------------------------------------
+
+test("seeing a caption again does not feed the pet or give HP back", () => {
+  const start = T0 - HOUR;
+  const adoptedAt = start - 1000;
+  // One careful meal on caption "a", then four skips, then "a" again, slowly.
+  const votes = [
+    { at: start + 1000, timeToVoteMs: 3000, captionId: "a" },
+    ...[2, 3, 4, 5].map((s) => ({ at: start + s * 1000, timeToVoteMs: 200, captionId: `s${s}` })),
+    { at: start + 6000, timeToVoteMs: 3000, captionId: "a" },
+  ];
+  assert.equal(computePetState({ adoptedAt, votes }, start + 7000).fullness, PET_MAX_HP - 40);
+});
+
+test("a repeat does not reset the hunger clock", () => {
+  const input = {
+    adoptedAt: T0 - 31 * HOUR,
+    votes: [
+      { at: T0 - 30 * HOUR, timeToVoteMs: 3000, captionId: "a" },
+      { at: T0 - 1000, timeToVoteMs: 3000, captionId: "a" },
+    ],
+  };
+  assert.equal(computePetState(input, T0).mood, "hungry");
+});
+
+test("captions rated before the history never count", () => {
+  const input = { adoptedAt: T0 - 30 * HOUR, votes: [], settledCaptionIds: ["old"] };
+  assert.equal(hasAlreadyCounted(input, "old"), true);
+  const r = applyVote(input, { at: T0, timeToVoteMs: 3000, rated: true, captionId: "old" }, T0);
+  assert.equal(r.state.mood, "hungry");
+});
+
+test("a skipped caption read properly later still counts once", () => {
+  const input = { adoptedAt: T0 - HOUR, votes: [{ at: T0 - 5000, timeToVoteMs: 200, captionId: "a" }] };
+  assert.equal(hasAlreadyCounted(input, "a"), false);
+  const r = applyVote(input, { at: T0, timeToVoteMs: 3000, captionId: "a" }, T0);
+  assert.equal(r.state.fullness, PET_MAX_HP);
+  assert.equal(hasAlreadyCounted(r.input, "a"), true);
+});
+
+test("one caption repeated cannot revive a dead pet", () => {
+  const start = T0 - 2 * HOUR;
+  let input = { adoptedAt: start - 1000, votes: run(start, 10, 200) };
+  let t = start + 60_000;
+  for (let i = 0; i < 20; i++) {
+    t += 5000;
+    input = applyVote(input, { at: t, timeToVoteMs: 4000, captionId: "same" }, t).input;
+  }
+  const s = computePetState(input, t);
+  assert.equal(s.isGone, true);
+  assert.equal(s.revival.progress, 1);
 });
