@@ -25,6 +25,10 @@ export type PetVoice = {
   hungry: (n: string) => string;
   starving: (n: string) => string;
   sick: (n: string) => string;
+  /** Alive but at low HP. */
+  low: (n: string, hp: number) => string;
+  /** Nothing left to rate. */
+  resting: (n: string) => string;
   /** `rev` reads like "3 / 10". */
   deadStarved: (n: string, rev: string) => string;
   deadRushed: (n: string, rev: string) => string;
@@ -44,59 +48,65 @@ export type PetVoice = {
 const VOICES: Record<PetPersonalityId, PetVoice> = {
   cheerful: {
     happy: (n) => `${n} is full and happy.`,
-    peckish: (n) => `${n} is getting peckish. A few captions would hit the spot.`,
-    hungry: (n) => `${n} is hungry! Rate some captions to feed them.`,
-    starving: (n) => `${n} is starving and starting to fade. Do a study soon!`,
-    sick: (n) => `Blegh! You fed ${n} too fast and they threw up. Take your time with the next few captions.`,
-    deadStarved: (n, rev) => `${n} faded away from hunger. Rate 10 captions carefully to bring them back (${rev}).`,
-    deadRushed: (n, rev) => `${n} was fed too fast and didn't make it. Rate 10 captions carefully to bring them back (${rev}).`,
-    like: (n) => `${n} loves that one! Liking never costs HP.`,
-    dislike: (n) => `${n} heard you: not a fan. Disliking never costs HP either.`,
+    peckish: (n) => `${n} is getting peckish. Like or dislike a new caption to feed them.`,
+    hungry: (n) => `${n} is hungry! Like or dislike new captions to feed them.`,
+    starving: (n) => `${n} is starving and starting to fade. Rate some captions soon!`,
+    sick: (n) => `Blegh! You skipped too fast and ${n} threw up. Take your time with the next few captions.`,
+    low: (n, hp) => `${n} is in danger at ${hp} HP! Like or dislike new captions to heal them. Skipping fast could kill them.`,
+    resting: (n) => `${n} is resting. You've rated every caption, so there's nothing left to feed them.`,
+    deadStarved: (n, rev) => `${n} faded away from hunger. To bring them back, like or dislike 10 new captions in a row (${rev}).`,
+    deadRushed: (n, rev) => `${n} didn't survive the rushing. To bring them back, like or dislike 10 new captions in a row (${rev}).`,
+    like: (n) => `${n} loves that one!`,
+    dislike: (n) => `${n} heard you: not a fan.`,
     loss: (n, hp, why) => `${n} lost ${hp} HP: ${why}.`,
-    threwUp: (n, hp) => `Blegh! ${n} threw up. You're feeding them too fast. −${hp} HP.`,
+    threwUp: (n, hp) => `Blegh! ${n} threw up. You're skipping too fast. −${hp} HP.`,
     recovered: (n) => `${n} is feeling better. Thanks for slowing down!`,
-    diedStarved: (n, need) => `${n} faded away. Rate ${need} captions carefully to bring them back.`,
-    diedRushed: (n, need) => `${n} couldn't take any more rushing and died. Rate ${need} captions carefully to bring them back.`,
-    reviving: (n, rev) => `${n} is stirring... ${rev}. Keep going!`,
-    setback: (n, need) => `Too fast! ${n}'s recovery started over. ${need} careful captions needed.`,
-    revived: (n) => `${n} is back! Thanks for the captions.`,
+    diedStarved: (n, need) => `${n} faded away. Like or dislike ${need} new captions in a row to bring them back.`,
+    diedRushed: (n, need) => `${n} couldn't take any more rushing and died. Like or dislike ${need} new captions in a row to bring them back.`,
+    reviving: (n, rev) => `${n} is stirring... ${rev}. Keep rating!`,
+    setback: (n, need) => `You skipped too fast, so ${n}'s recovery started over. Like or dislike ${need} new captions in a row.`,
+    revived: (n) => `${n} is back! Thanks for rating.`,
   },
   sassy: {
     happy: (n) => `${n} is thriving. Obviously.`,
-    peckish: (n) => `${n} would like a snack. Any time now.`,
+    peckish: (n) => `${n} would like a snack. Rate something. Anything.`,
     hungry: (n) => `${n} is hungry and taking notes on your neglect.`,
-    starving: (n) => `${n} is fading dramatically. Do a study. Please.`,
+    starving: (n) => `${n} is fading dramatically. Rate a caption. Please.`,
     sick: (n) => `${n} threw up. That's what skimming gets you.`,
-    deadStarved: (n, rev) => `${n} faded away from hunger. Rude. Rate 10 captions carefully to fix it (${rev}).`,
-    deadRushed: (n, rev) => `${n} died of being rushed. Rate 10 captions carefully to undo that (${rev}).`,
-    like: (n) => `${n}: "Fine, that one was good." Liking never costs HP.`,
-    dislike: (n) => `${n}: "Honestly? Same." Disliking never costs HP either.`,
+    low: (n, hp) => `${n} is at ${hp} HP and would like you to stop skipping. Rate new captions to heal them.`,
+    resting: (n) => `${n} is resting. You rated everything. Overachiever.`,
+    deadStarved: (n, rev) => `${n} faded away from hunger. Rude. Like or dislike 10 new captions in a row to fix it (${rev}).`,
+    deadRushed: (n, rev) => `${n} died of being rushed. Like or dislike 10 new captions in a row to undo that (${rev}).`,
+    like: (n) => `${n}: "Fine, that one was good."`,
+    dislike: (n) => `${n}: "Honestly? Same."`,
     loss: (n, hp, why) => `${n} lost ${hp} HP because ${why}. Noted.`,
     threwUp: (n, hp) => `${n} threw up. You scrolled. −${hp} HP.`,
     recovered: (n) => `${n} is better now. Slowing down looks good on you.`,
-    diedStarved: (n, need) => `${n} faded away. Do ${need} captions properly and they might return.`,
-    diedRushed: (n, need) => `${n} is dead. You did that. ${need} careful captions to bring them back.`,
+    diedStarved: (n, need) => `${n} faded away. Like or dislike ${need} new captions in a row and they might return.`,
+    diedRushed: (n, need) => `${n} is dead. You did that. Like or dislike ${need} new captions in a row to bring them back.`,
     reviving: (n, rev) => `${n} opened one eye... ${rev}.`,
-    setback: (n, need) => `You rushed. Again. ${n}'s recovery restarts. ${need} careful captions.`,
+    setback: (n, need) => `You rushed. Again. ${n}'s recovery restarts. ${need} new ratings in a row.`,
     revived: (n) => `${n} is back and has thoughts about all of this.`,
   },
   sleepy: {
     happy: (n) => `${n} is full and cozy.`,
-    peckish: (n) => `${n} yawns. Maybe a snack soon?`,
+    peckish: (n) => `${n} yawns. Maybe rate a caption for a snack?`,
     hungry: (n) => `${n} is hungry, but also sleepy. Rate a few captions?`,
-    starving: (n) => `${n} is drifting off... please do a study soon.`,
+    starving: (n) => `${n} is drifting off... please rate some captions soon.`,
     sick: (n) => `${n} feels woozy. Go a little slower.`,
-    deadStarved: (n, rev) => `${n} drifted away from hunger. Rate 10 captions slowly to wake them (${rev}).`,
-    deadRushed: (n, rev) => `${n} couldn't keep up and is out cold. Rate 10 captions slowly to wake them (${rev}).`,
-    like: (n) => `${n} smiles sleepily. Liking never costs HP.`,
-    dislike: (n) => `${n} shrugs with a yawn. Disliking never costs HP either.`,
+    low: (n, hp) => `${n} is down to ${hp} HP and very tired. Rate new captions to perk them up.`,
+    resting: (n) => `${n} is napping. Nothing left to rate. Zzz.`,
+    deadStarved: (n, rev) => `${n} drifted away from hunger. Like or dislike 10 new captions in a row to wake them (${rev}).`,
+    deadRushed: (n, rev) => `${n} couldn't keep up and is out cold. Like or dislike 10 new captions in a row to wake them (${rev}).`,
+    like: (n) => `${n} smiles sleepily.`,
+    dislike: (n) => `${n} shrugs with a yawn.`,
     loss: (n, hp, why) => `${n} lost ${hp} HP: ${why}. Zzz.`,
     threwUp: (n, hp) => `${n} got dizzy and threw up. −${hp} HP.`,
     recovered: (n) => `${n} feels better. Thanks for the calm pace.`,
-    diedStarved: (n, need) => `${n} drifted away. ${need} careful captions will wake them.`,
-    diedRushed: (n, need) => `${n} is out cold from the rush. ${need} careful captions will wake them.`,
+    diedStarved: (n, need) => `${n} drifted away. Like or dislike ${need} new captions in a row to wake them.`,
+    diedRushed: (n, need) => `${n} is out cold from the rush. Like or dislike ${need} new captions in a row to wake them.`,
     reviving: (n, rev) => `${n} is stretching... ${rev}.`,
-    setback: (n, need) => `Whoa, too fast. ${n} fell back asleep. ${need} careful captions needed.`,
+    setback: (n, need) => `Whoa, too fast. ${n} fell back asleep. ${need} new ratings in a row needed.`,
     revived: (n) => `${n} is awake! *yawn* Thanks.`,
   },
 };
@@ -105,13 +115,15 @@ export function voiceFor(personality: unknown): PetVoice {
   return VOICES[normalizePersonality(personality)];
 }
 
-/** The pet's status line for its current mood. */
+/** The pet's status line for its current state. */
 export function petMessage(name: string, state: PetState, personality?: unknown): string {
   const voice = voiceFor(personality);
+  if (state.resting) return voice.resting(name);
   if (state.isGone) {
     const rev = `${state.revival?.progress ?? 0} / ${state.revival?.needed ?? 0}`;
     return state.cause === "rushed" ? voice.deadRushed(name, rev) : voice.deadStarved(name, rev);
   }
+  if (state.isLow && state.mood !== "sick") return voice.low(name, state.fullness);
   switch (state.mood) {
     case "peckish":
       return voice.peckish(name);

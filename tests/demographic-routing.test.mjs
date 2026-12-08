@@ -120,7 +120,7 @@ function createCaptionScenario(count = 1205) {
     "@/lib/study-vote-history": {},
   });
   return {
-    client, mappings, requests, actions,
+    client, mappings, requests, actions, votes: tables.caption_votes,
     fail(table) { failTable = table; },
     signOut() { signedIn = false; },
     initial() {
@@ -134,14 +134,18 @@ function createCaptionScenario(count = 1205) {
   };
 }
 
-test("the full study is shuffled before batching, with every caption delivered once and likes preserved", async (t) => {
+test("the study is shuffled before batching, with every unrated caption delivered once", async (t) => {
   t.mock.method(Math, "random", () => 0.5);
   const scenario = createCaptionScenario();
   // Duplicate mappings must neither duplicate captions nor inflate progress.
   scenario.mappings.push({ ...scenario.mappings[0], id: 2000 });
   const initial = await scenario.initial();
   assert.equal(initial.error, null);
-  assert.equal(initial.captionOrder.length, 1205);
+  // Caption 1 was already liked, so picking the study back up leaves it out.
+  assert.equal(initial.captionOrder.length, 1204);
+  assert.equal(initial.ratedCount, 1);
+  assert.equal(initial.totalCount, 1205);
+  assert.ok(!initial.captionOrder.includes(captionId(1)));
   assert.equal(initial.captions.length, 60);
   assert.equal(initial.nextOffset, 60);
   assert.equal(scenario.requests.filter((request) => request.selection.includes("content")).length, 1);
@@ -161,14 +165,51 @@ test("the full study is shuffled before batching, with every caption delivered o
     })));
   }
   assert.deepEqual(allCaptions.map((caption) => caption.id), initial.captionOrder);
-  assert.equal(new Set(allCaptions.map((caption) => caption.id)).size, 1205);
-  assert.equal(allCaptions.find((caption) => caption.id === captionId(1)).is_liked, true);
+  assert.equal(new Set(allCaptions.map((caption) => caption.id)).size, 1204);
   assert.equal(allCaptions.find((caption) => caption.id === captionId(2)).is_saved, true);
 
   t.mock.method(Math, "random", () => 0.25);
   const reopened = await scenario.initial();
   assert.notDeepEqual(reopened.captionOrder, initial.captionOrder);
   assert.deepEqual([...reopened.captionOrder].sort(), [...initial.captionOrder].sort());
+});
+
+test("a returning participant starts at their first unrated caption and keeps their place in the count", async (t) => {
+  t.mock.method(Math, "random", () => 0.5);
+  const scenario = createCaptionScenario(50);
+  for (let index = 2; index <= 30; index += 1) {
+    scenario.votes.push({ profile_id: profileId, caption_id: captionId(index), is_from_study: true, vote_value: index % 2 ? 1 : -1 });
+  }
+  const initial = await scenario.initial();
+  assert.equal(initial.error, null);
+  assert.equal(initial.ratedCount, 30);
+  assert.equal(initial.totalCount, 50);
+  assert.equal(initial.captionOrder.length, 20);
+  // Liked and disliked captions are both left out; every unrated one is still there.
+  for (let index = 1; index <= 30; index += 1) assert.ok(!initial.captionOrder.includes(captionId(index)), `rated caption ${index} left out`);
+  for (let index = 31; index <= 50; index += 1) assert.ok(initial.captionOrder.includes(captionId(index)), `unrated caption ${index} kept`);
+});
+
+test("someone who has rated every caption gets an empty queue and a full rated count, not an error", async () => {
+  const scenario = createCaptionScenario(5);
+  for (let index = 2; index <= 5; index += 1) {
+    scenario.votes.push({ profile_id: profileId, caption_id: captionId(index), is_from_study: true, vote_value: 1 });
+  }
+  const initial = await scenario.initial();
+  assert.equal(initial.error, null);
+  assert.deepEqual(initial.captionOrder, []);
+  assert.deepEqual(initial.captions, []);
+  assert.equal(initial.ratedCount, 5);
+  assert.equal(initial.totalCount, 5);
+  assert.equal(initial.nextOffset, null);
+});
+
+test("one person's ratings never hide captions from another", async () => {
+  const scenario = createCaptionScenario(10);
+  scenario.votes.push({ profile_id: "someone-else", caption_id: captionId(5), is_from_study: true, vote_value: 1 });
+  const initial = await scenario.initial();
+  assert.ok(initial.captionOrder.includes(captionId(5)));
+  assert.equal(initial.ratedCount, 1);
 });
 
 test("randomized batch loading stays scoped and keeps its snapshot when mappings change", async (t) => {
@@ -190,9 +231,10 @@ test("randomized batch loading stays scoped and keeps its snapshot when mappings
 
 test("empty and small shuffled studies terminate, and load failures remain errors", async (t) => {
   const empty = await createCaptionScenario(0).initial();
-  assert.deepEqual(empty, { captionOrder: [], captions: [], error: null, nextOffset: null });
+  assert.deepEqual(empty, { captionOrder: [], captions: [], error: null, nextOffset: null, ratedCount: 0, totalCount: 0 });
   const small = await createCaptionScenario(3).initial();
-  assert.equal(small.captions.length, 3);
+  assert.equal(small.captions.length, 2); // caption 1 was already liked
+  assert.equal(small.ratedCount, 1);
   assert.equal(small.nextOffset, null);
   const scenario = createCaptionScenario(3);
   scenario.fail("study_caption_mappings");
@@ -321,6 +363,7 @@ function createScenario({
     "@/components/PetBuddy": { AdoptPetCard: NullComponent, PetCard: NullComponent, PetCorner: NullComponent },
     "@/app/pet-actions": { adoptPet: async () => {}, renamePet: async () => {} },
     "@/lib/pet-data": { fetchPetSnapshot: async () => ({ pet: null, error: false }) },
+    "@/lib/pet": { computePetState: () => ({}), petInputFrom: () => ({}) },
     "@/lib/caption-images": { resolveStudyCaptionImageUrl: () => null },
   };
   imports["@/lib/studies"] = {

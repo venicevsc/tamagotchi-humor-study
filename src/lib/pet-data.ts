@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { PET_RULES, type PetVote } from "@/lib/pet";
 import { equippableAccessory, type PetAccessoryId, type PetProgress } from "@/lib/pet-accessories";
 import { normalizePersonality, type PetPersonalityId } from "@/lib/pet-personality";
+import { fetchActiveStudyCaptionIds, fetchRatedCaptionIds } from "@/lib/studies";
 
 /** What the page needs to draw the pet. Plain data, safe to pass to a client component. */
 export type PetSnapshot = {
@@ -11,6 +12,8 @@ export type PetSnapshot = {
   votes: PetVote[];
   /** Captions rated before the loaded history, which must not count again. */
   settledCaptionIds: string[];
+  /** Every caption in the open studies is rated, so there is nothing left to do. */
+  resting: boolean;
   /** The accessory being worn (always one that is currently unlocked), or null. */
   accessory: PetAccessoryId | null;
   /** How the pet talks. Cosmetic only. */
@@ -22,6 +25,20 @@ export type PetSnapshot = {
 };
 
 export const PET_NAME_MAX_LENGTH = 20;
+
+/**
+ * True when the person has liked or disliked every caption in the studies open to
+ * them. With nothing left to rate the pet can't be fed, so it rests instead of
+ * starving. Any failure counts as "not resting", which is the safe side.
+ */
+export async function fetchRestingState(supabase: SupabaseClient, profileId: string): Promise<boolean> {
+  const [{ ids, error: idsError }, { ids: ratedIds, error: ratedError }] = await Promise.all([
+    fetchActiveStudyCaptionIds(supabase, new Date(), { includePrivateStudies: true }),
+    fetchRatedCaptionIds(supabase, profileId),
+  ]);
+  if (idsError || ratedError) return false;
+  return ids.length > 0 && ids.every((id) => ratedIds.has(id));
+}
 
 /**
  * Totals that unlock accessories. Own rows only, thanks to row-level security.
@@ -135,6 +152,7 @@ export async function fetchPetSnapshot(
         captionId: row.caption_id as string,
       })),
       settledCaptionIds,
+      resting: await fetchRestingState(supabase, profileId),
       accessory: equippableAccessory(petRow.accessory, progress),
       personality: normalizePersonality(petRow.personality),
       progress,

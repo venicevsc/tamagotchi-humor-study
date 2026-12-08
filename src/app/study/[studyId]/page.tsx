@@ -15,6 +15,7 @@ import {
   fetchInitialActiveStudyCaptions,
   resolveNumericStudy,
 } from "@/lib/studies";
+import { computePetState, petInputFrom } from "@/lib/pet";
 import { fetchPetSnapshot } from "@/lib/pet-data";
 import { createClient } from "@/lib/supabase/server";
 import { fetchStudyParticipations, isStudyCompleted } from "@/lib/study-participation";
@@ -122,8 +123,10 @@ export default async function NumericStudyPage({
     captions: initialCaptions,
     error: activeStudyError,
     nextOffset,
+    ratedCount,
+    totalCount,
   } = skipCaptions
-    ? { captionOrder: [], captions: [], error: null, nextOffset: null }
+    ? { captionOrder: [], captions: [], error: null, nextOffset: null, ratedCount: 0, totalCount: 0 }
     : await fetchInitialActiveStudyCaptions(supabase, user.id, {
         includePrivateStudies: true,
         now: studyNow,
@@ -142,11 +145,14 @@ export default async function NumericStudyPage({
 
   const slug = studyResult.study.slug?.trim() || "no slug";
   const { pet } = await fetchPetSnapshot(supabase, user.id);
+  // A low or dead pet shows a warning under its panel, so leave room for it.
+  const petState = pet ? computePetState(petInputFrom(pet), pet.asOf) : null;
+  const needsPetAlert = Boolean(petState && (petState.isGone || petState.isLow || petState.resting));
 
   return (
     <div
       id="numeric-study-root"
-      className={`relative flex h-[100svh] min-h-[100svh] flex-col overflow-hidden px-4 pb-3 text-[var(--foreground)] sm:px-6 sm:pb-4 ${pet ? "pt-[6.5rem] sm:pt-11" : "pt-3 sm:pt-4"}`}
+      className={`relative flex h-[100svh] min-h-[100svh] flex-col overflow-hidden px-4 pb-3 text-[var(--foreground)] sm:px-6 sm:pb-4 ${pet ? (needsPetAlert ? "pt-[11.5rem] sm:pt-[9.5rem]" : "pt-[6.5rem] sm:pt-11") : "pt-3 sm:pt-4"}`}
     >
       {studyResult.study.is_private === true ? (
         <PrivateStudyDisclaimer key={`${user.id}:${studyResult.study.id}`} />
@@ -163,7 +169,8 @@ export default async function NumericStudyPage({
           captions={captionsForVote}
           includePrivateStudies
           initialNextOffset={nextOffset}
-          initialTotalCaptionCount={captionOrder.length}
+          initialRatedCount={ratedCount}
+          initialTotalCaptionCount={totalCount}
           loadError={!!activeStudyError}
           initialParticipation={participation}
           participationLoadError={!!participationError}

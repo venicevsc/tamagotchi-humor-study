@@ -399,6 +399,7 @@ export function CaptionVoteFlow({
   captions,
   includePrivateStudies,
   initialNextOffset,
+  initialRatedCount = 0,
   initialTotalCaptionCount,
   initialParticipation,
   reservedTopPx = 0,
@@ -409,6 +410,8 @@ export function CaptionVoteFlow({
   captions: CaptionForVote[];
   includePrivateStudies?: boolean;
   initialNextOffset: number | null;
+  /** Captions already liked or disliked on an earlier visit; they are not in the queue. */
+  initialRatedCount?: number;
   initialTotalCaptionCount: number;
   initialParticipation: StudyParticipation | null;
   reservedTopPx?: number;
@@ -476,6 +479,9 @@ export function CaptionVoteFlow({
     lastEventTimeMs: 0,
   });
   const heartBurstTimeoutIdRef = useRef<number | null>(null);
+  // A short message about what a key press or tap just did (or deliberately did not do).
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimeoutIdRef = useRef<number | null>(null);
   const requestedCaptionOffsetsRef = useRef<Set<number>>(new Set());
   const wheelNavigationOverlayTimeoutIdRef = useRef<number | null>(null);
   const wheelNavigationOverlayVisibleRef = useRef(false);
@@ -608,10 +614,12 @@ export function CaptionVoteFlow({
     !isStartPageVisible &&
     !shouldShowInlineCaptionActions &&
     !isShowingCompletionPage;
-  const totalCaptionCount = Math.max(initialTotalCaptionCount, queue.length);
+  // Captions rated on an earlier visit are not in the queue, but still count towards
+  // the person's place in the study, so progress reads as "121/330", not "1/209".
+  const totalCaptionCount = Math.max(initialTotalCaptionCount, queue.length + initialRatedCount);
   const currentCaptionNumber =
     current && totalCaptionCount > 0
-      ? Math.min(totalCaptionCount, currentIndex + 1)
+      ? Math.min(totalCaptionCount, initialRatedCount + currentIndex + 1)
       : null;
   const captionProgressLabel =
     currentCaptionNumber && totalCaptionCount > 0
@@ -1374,6 +1382,28 @@ export function CaptionVoteFlow({
     [navigateToRelativeCaption]
   );
 
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+
+    if (noticeTimeoutIdRef.current !== null) {
+      window.clearTimeout(noticeTimeoutIdRef.current);
+    }
+
+    noticeTimeoutIdRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimeoutIdRef.current = null;
+    }, 3500);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (noticeTimeoutIdRef.current !== null) {
+        window.clearTimeout(noticeTimeoutIdRef.current);
+      }
+    },
+    []
+  );
+
   // Like and dislike share one slot per caption: choosing one replaces the other,
   // and choosing the same one again takes it back.
   const castVote = useCallback(
@@ -1409,6 +1439,11 @@ export function CaptionVoteFlow({
             setVoteKind(voteKey, null);
             forgetLikedTime(voteKey);
             announcePetReaction("clear", { captionId: voteTarget.id });
+            showNotice(
+              savedKind === "like"
+                ? "Like removed. This caption no longer counts for your pet."
+                : "Dislike removed. This caption no longer counts for your pet."
+            );
             resetVoteTimer();
           })
           .catch((err) => {
@@ -1535,6 +1570,7 @@ export function CaptionVoteFlow({
       resumeVoteTimer,
       setVoteKind,
       setVoteStatus,
+      showNotice,
       triggerReactionBurst,
       voteKinds,
     ]
@@ -1562,19 +1598,44 @@ export function CaptionVoteFlow({
       }
 
       const key = event.key.toLowerCase();
+      const kind: VoteKind | null = key === "l" ? "like" : key === "d" ? "dislike" : null;
 
-      if (key === "l") {
-        event.preventDefault();
+      if (!kind) {
+        return;
+      }
+
+      event.preventDefault();
+
+      // Pressing the key again must not quietly undo the rating. Taking it back is a
+      // deliberate click on the button, which says so.
+      if (currentVoteStatus === "saved" && currentVoteKind === kind) {
+        showNotice(
+          kind === "like"
+            ? "Already liked. Click the heart if you want to take the like back."
+            : "Already disliked. Click the thumbs-down if you want to take the dislike back."
+        );
+        return;
+      }
+
+      if (kind === "like") {
         handleHeartVote();
-      } else if (key === "d") {
-        event.preventDefault();
+      } else {
         handleDislikeVote();
       }
     };
 
     window.addEventListener("keydown", handleReactionKey);
     return () => window.removeEventListener("keydown", handleReactionKey);
-  }, [handleDislikeVote, handleHeartVote, isShowingCompletionPage, isStartPageVisible, participation?.ended_at]);
+  }, [
+    currentVoteKind,
+    currentVoteStatus,
+    handleDislikeVote,
+    handleHeartVote,
+    isShowingCompletionPage,
+    isStartPageVisible,
+    participation?.ended_at,
+    showNotice,
+  ]);
 
   const handleCardDoubleTapHeart = useCallback(() => {
     if (
@@ -1586,8 +1647,13 @@ export function CaptionVoteFlow({
       return;
     }
 
+    if (currentVoteStatus === "saved" && currentVoteKind === "like") {
+      showNotice("Already liked. Click the heart if you want to take the like back.");
+      return;
+    }
+
     handleHeartVote();
-  }, [current, currentVoteKey, currentVoteStatus, handleHeartVote]);
+  }, [current, currentVoteKey, currentVoteKind, currentVoteStatus, handleHeartVote, showNotice]);
 
   useEffect(() => {
     resetVoteTimer();
@@ -1744,9 +1810,16 @@ export function CaptionVoteFlow({
       {participation?.ended_at ? (
         <CompletedStudy participation={participation} />
       ) : isStartPageVisible ? (
-        <StudyStartPage onStart={handleStartStudy} pending={participationPending} hasStarted={Boolean(participation?.started_at)} />
+        <StudyStartPage
+          onStart={handleStartStudy}
+          pending={participationPending}
+          hasStarted={Boolean(participation?.started_at)}
+          ratedCount={initialRatedCount}
+          totalCount={totalCaptionCount}
+        />
       ) : isShowingCompletionPage ? (
         <StudyEndPage
+          allRated={queue.length === 0 && initialRatedCount > 0}
           pendingCount={pendingCount}
           onEnd={handleEndStudy}
           ending={participationPending}
@@ -1766,6 +1839,7 @@ export function CaptionVoteFlow({
                       hasCurrentDislike={hasCurrentDislike}
                       hasCurrentLike={hasCurrentLike}
                       isRepeat={isRepeatCaption}
+                      notice={notice}
                       isVotePending={isCurrentVoteSaving || isCurrentVoteRemoving}
                       likeBurstToken={likeBurstToken}
                       onDislike={handleDislikeVote}
@@ -1791,6 +1865,7 @@ export function CaptionVoteFlow({
               hasCurrentLike={hasCurrentLike}
               isPending={isCurrentVoteSaving || isCurrentVoteRemoving}
               isRepeat={isRepeatCaption}
+              notice={notice}
               likeBurstToken={likeBurstToken}
               onDislike={handleDislikeVote}
               onHeart={handleHeartVote}
@@ -1807,10 +1882,13 @@ export function CaptionVoteFlow({
   );
 }
 
-function StudyStartPage({ onStart, pending, hasStarted }: {
+function StudyStartPage({ onStart, pending, hasStarted, ratedCount, totalCount }: {
   onStart: () => void;
   pending: boolean;
   hasStarted: boolean;
+  /** Captions already rated on an earlier visit. */
+  ratedCount: number;
+  totalCount: number;
 }) {
   return (
     <div className="flex min-h-0 w-full max-w-xl flex-1 items-center sm:max-w-2xl">
@@ -1830,12 +1908,17 @@ function StudyStartPage({ onStart, pending, hasStarted }: {
               </span>
             </span>
           </h1>
+          {ratedCount > 0 ? (
+            <p className="rounded-2xl bg-[var(--surface-muted)] px-4 py-3 text-base font-semibold leading-7 text-[var(--foreground)] sm:text-lg">
+              {`Welcome back! You've rated ${ratedCount.toLocaleString("en-US")} of ${totalCount.toLocaleString("en-US")} captions, so you'll pick up at the next new one.`}
+            </p>
+          ) : null}
           <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
             Like the captions you find funny and dislike the ones you don&apos;t.
           </p>
           <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-            That&apos;s it. That&apos;s all you have to do. Your pet keeps its HP when you
-            like or dislike a caption, but loses some when you skip past too fast.
+            That&apos;s it. Liking or disliking a new caption feeds your pet. Skipping past a
+            caption fast costs it HP, and skipping slowly does nothing.
           </p>
           <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
             Scroll through all the captions, then choose End Study on the
@@ -1851,7 +1934,9 @@ function StudyStartPage({ onStart, pending, hasStarted }: {
   );
 }
 
-function StudyEndPage({ pendingCount, onEnd, ending }: {
+function StudyEndPage({ allRated, pendingCount, onEnd, ending }: {
+  /** There was nothing new to rate: every caption was already rated. */
+  allRated: boolean;
   pendingCount: number;
   onEnd: () => void;
   ending: boolean;
@@ -1859,7 +1944,15 @@ function StudyEndPage({ pendingCount, onEnd, ending }: {
   return (
     <div className="flex min-h-0 w-full max-w-xl flex-1 items-center sm:max-w-2xl">
       <div data-native-scroll-region="true" className="glass-panel max-h-full w-full overflow-y-auto overscroll-contain rounded-[28px] border border-[var(--panel-border)] bg-[var(--vote-panel-surface)] p-6 text-center shadow-[var(--vote-panel-shadow)] sm:p-8">
-        <h1 className="text-2xl font-bold sm:text-3xl">You&apos;ve reached the end!</h1>
+        <h1 className="text-2xl font-bold sm:text-3xl">
+          {allRated ? "You've rated every caption!" : "You've reached the end!"}
+        </h1>
+        {allRated ? (
+          <p className="mt-4 text-sm leading-6 text-[var(--soft)] sm:text-base">
+            There&apos;s nothing new left to rate in this study. Your pet is resting, so it can&apos;t get hungry
+            or die while there&apos;s nothing left to feed it.
+          </p>
+        ) : null}
         <p className="mt-4 text-sm leading-6 text-[var(--soft)] sm:text-base">
           End the study to save your completion and see your humor stats.
         </p>
@@ -1969,7 +2062,7 @@ function ReactionButton({
 }
 
 const REACTION_HINT =
-  "Like or dislike each caption. Skipping past quickly without one costs your pet HP.";
+  "Like or dislike a caption to feed your pet. Skipping fast costs it HP; skipping slowly does nothing.";
 const REPEAT_HINT = "You've rated this one before, so it won't count for your pet again.";
 
 /** Shown only where there is a mouse or trackpad, so most likely a keyboard too. */
@@ -1984,6 +2077,7 @@ function CaptionActionRow({
   hasCurrentDislike,
   hasCurrentLike,
   isRepeat,
+  notice,
   isVotePending,
   likeBurstToken,
   onDislike,
@@ -1993,6 +2087,7 @@ function CaptionActionRow({
   hasCurrentDislike: boolean;
   hasCurrentLike: boolean;
   isRepeat: boolean;
+  notice: string | null;
   isVotePending: boolean;
   likeBurstToken: number;
   onDislike: () => void;
@@ -2016,8 +2111,8 @@ function CaptionActionRow({
         onPress={onDislike}
         size="inline"
       />
-      <p className="min-w-0 flex-1 text-left text-xs leading-snug text-[var(--soft)]">
-        {isRepeat ? REPEAT_HINT : REACTION_HINT}
+      <p aria-live="polite" className="min-w-0 flex-1 text-left text-xs leading-snug text-[var(--soft)]">
+        {notice ? <strong className="font-semibold text-[var(--foreground)]">{notice}</strong> : isRepeat ? REPEAT_HINT : REACTION_HINT}
         <KeyboardHint />
       </p>
     </div>
@@ -2031,6 +2126,7 @@ function VoteButtonBar({
   hasCurrentLike,
   isPending,
   isRepeat,
+  notice,
   likeBurstToken,
   onDislike,
   onHeart,
@@ -2042,6 +2138,7 @@ function VoteButtonBar({
   hasCurrentLike: boolean;
   isPending: boolean;
   isRepeat: boolean;
+  notice: string | null;
   likeBurstToken: number;
   onDislike: () => void;
   onHeart: () => void;
@@ -2083,8 +2180,8 @@ function VoteButtonBar({
                   onPress={onDislike}
                 />
               </div>
-              <p className="text-center text-[11px] leading-snug text-[var(--soft)]">
-                {isRepeat ? REPEAT_HINT : REACTION_HINT}
+              <p aria-live="polite" className="text-center text-[11px] leading-snug text-[var(--soft)]">
+                {notice ? <strong className="font-semibold text-[var(--foreground)]">{notice}</strong> : isRepeat ? REPEAT_HINT : REACTION_HINT}
                 <KeyboardHint />
               </p>
             </>

@@ -461,6 +461,34 @@ export async function fetchActiveStudyCaptionPage(
   };
 }
 
+/**
+ * Every caption this person has liked or disliked in a study (caption_votes holds
+ * one row per person and caption). Paged, because the API returns at most 1000 rows.
+ */
+export async function fetchRatedCaptionIds(
+  supabase: SupabaseClient,
+  profileId: string
+): Promise<{ ids: Set<string>; error: PostgrestError | null }> {
+  const PAGE_SIZE = 1000;
+  const ids = new Set<string>();
+
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("caption_votes")
+      .select("caption_id")
+      .eq("profile_id", profileId)
+      .eq("is_from_study", true)
+      .order("caption_id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) return { ids: new Set<string>(), error };
+
+    const rows = (data ?? []) as CaptionIdRow[];
+    rows.forEach((row) => ids.add(row.caption_id));
+    if (rows.length < PAGE_SIZE) return { ids, error: null };
+  }
+}
+
 export async function fetchInitialActiveStudyCaptions(
   supabase: SupabaseClient,
   profileId: string,
@@ -480,6 +508,10 @@ export async function fetchInitialActiveStudyCaptions(
   captions: ViewerActiveStudyCaption[];
   error: PostgrestError | null;
   nextOffset: number | null;
+  /** Captions in this study the person has already liked or disliked, left out of the queue. */
+  ratedCount: number;
+  /** Every caption in this study, rated or not. */
+  totalCount: number;
 }> {
   const normalizedMinimumCount =
     Number.isSafeInteger(minimumCount) && minimumCount > 0
@@ -490,12 +522,22 @@ export async function fetchInitialActiveStudyCaptions(
     studyId,
   });
   if (error) {
-    return { captionOrder: [], captions: [], error, nextOffset: null };
+    return { captionOrder: [], captions: [], error, nextOffset: null, ratedCount: 0, totalCount: 0 };
   }
+
+  // Picking a study back up starts at the first caption not yet rated: captions the
+  // person already liked or disliked are left out, so they never wade through them
+  // again. If the lookup fails we fall back to showing everything.
+  const { ids: ratedIds, error: ratedError } = await fetchRatedCaptionIds(supabase, profileId);
+  if (ratedError) {
+    console.error("[fetchInitialActiveStudyCaptions] load rated captions failed", ratedError);
+  }
+  const unratedIds = ids.filter((id) => !ratedIds.has(id));
+  const ratedCount = ids.length - unratedIds.length;
 
   // Shuffle the entire lightweight ID list once, before fetching any content.
   // Later batches use this snapshot even if mappings change during the run.
-  const captionOrder = shuffleStudyCaptionIds(ids);
+  const captionOrder = shuffleStudyCaptionIds(unratedIds);
   const captions: ViewerActiveStudyCaption[] = [];
   let nextOffset: number | null = captionOrder.length ? 0 : null;
 
@@ -517,6 +559,8 @@ export async function fetchInitialActiveStudyCaptions(
         captions: [],
         error: page.error,
         nextOffset: null,
+        ratedCount: 0,
+        totalCount: 0,
       };
     }
 
@@ -530,5 +574,7 @@ export async function fetchInitialActiveStudyCaptions(
     captions,
     error: null,
     nextOffset,
+    ratedCount,
+    totalCount: ids.length,
   };
 }

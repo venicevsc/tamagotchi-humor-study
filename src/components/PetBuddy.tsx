@@ -6,11 +6,13 @@ import {
   applyVote,
   computePetState,
   hasAlreadyCounted,
-  isRushedVote,
+  passKind,
+  petInputFrom,
   PET_MAX_HP,
   PET_RULES,
   type PetInput,
   type PetMood,
+  type PetState,
   type PetVote,
 } from "@/lib/pet";
 import {
@@ -334,18 +336,16 @@ export function PetCreature({
 type PetToast = { id: number; text: string; tone: "loss" | "good" | "info" };
 
 function useLivePet(initial: PetSnapshot) {
-  const inputRef = useRef<PetInput>({
-    adoptedAt: initial.adoptedAt,
-    votes: initial.votes,
-    settledCaptionIds: initial.settledCaptionIds,
-  });
+  const inputRef = useRef<PetInput>(petInputFrom(initial));
   // Captions first rated while this page has been open, for the unlock count.
   const newlyRatedRef = useRef(new Set<string>());
+  // Once the pet has reacted to anything on this page, the live state is the truth.
+  // A refreshed server snapshot can be a few seconds behind (saves are queued), and
+  // resetting to it would quietly undo HP the player has just won or lost.
+  const hasLiveActivityRef = useRef(false);
   const progressRef = useRef<PetProgress>(initial.progress);
-  const hpRef = useRef(computePetState({ adoptedAt: initial.adoptedAt, votes: initial.votes }, initial.asOf).fullness);
-  const [state, setState] = useState(() =>
-    computePetState({ adoptedAt: initial.adoptedAt, votes: initial.votes }, initial.asOf)
-  );
+  const hpRef = useRef(computePetState(petInputFrom(initial), initial.asOf).fullness);
+  const [state, setState] = useState(() => computePetState(petInputFrom(initial), initial.asOf));
   const [progress, setProgress] = useState<PetProgress>(initial.progress);
   const [toast, setToast] = useState<PetToast | null>(null);
   const [throwingUp, setThrowingUp] = useState(false);
@@ -355,7 +355,7 @@ function useLivePet(initial: PetSnapshot) {
   const [reaction, setReaction] = useState<{ id: number; kind: "like" | "dislike" } | null>(null);
   const [feedCount, setFeedCount] = useState(0);
   const [chewing, setChewing] = useState(false);
-  const wasGoneRef = useRef(computePetState({ adoptedAt: initial.adoptedAt, votes: initial.votes }, initial.asOf).isGone);
+  const wasGoneRef = useRef(computePetState(petInputFrom(initial), initial.asOf).isGone);
   const reactionIdRef = useRef(0);
   const popIdRef = useRef(0);
   const toastIdRef = useRef(0);
@@ -369,13 +369,11 @@ function useLivePet(initial: PetSnapshot) {
     timersRef.current.push(window.setTimeout(() => setToast((current) => (current?.id === id ? null : current)), ms));
   };
 
-  // A fresh page load hands us fresh data; start over from it.
+  // A fresh page load hands us fresh data; start over from it, unless this page has
+  // already seen live activity (see above).
   useEffect(() => {
-    inputRef.current = {
-      adoptedAt: initial.adoptedAt,
-      votes: initial.votes,
-      settledCaptionIds: initial.settledCaptionIds,
-    };
+    if (hasLiveActivityRef.current) return;
+    inputRef.current = petInputFrom(initial);
     newlyRatedRef.current.clear();
     progressRef.current = initial.progress;
     const next = computePetState(inputRef.current);
@@ -416,17 +414,19 @@ function useLivePet(initial: PetSnapshot) {
         );
         return;
       }
+      hasLiveActivityRef.current = true;
       const before = computePetState(inputRef.current, vote.at);
       const result = applyVote(inputRef.current, vote, vote.at);
       inputRef.current = result.input;
       hpRef.current = result.state.fullness;
       wasGoneRef.current = result.state.isGone;
       setState(result.state);
-      const rushed = isRushedVote(vote);
+      const kind = passKind(vote);
+      const rushed = kind === "rushed";
       if (rushed) setTossCount((count) => count + 1);
 
-      // Every careful caption is a meal: a cookie drops into the pet's mouth.
-      if (!rushed) {
+      // Only a newly rated caption is a meal: a cookie drops into the pet's mouth.
+      if (kind === "rated") {
         setFeedCount((count) => count + 1);
         setChewing(true);
         timersRef.current.push(window.setTimeout(() => setChewing(false), 900));
@@ -437,8 +437,9 @@ function useLivePet(initial: PetSnapshot) {
       const popId = ++popIdRef.current;
       setPop({
         id: popId,
-        text: delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : rushed ? "oof" : "yum!",
-        tone: delta > 0 ? "up" : delta < 0 || rushed ? "down" : "fed",
+        // A slow skip with no rating does nothing, and the pet says so.
+        text: delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : kind === "rated" ? "yum!" : rushed ? "oof" : "no rating",
+        tone: delta > 0 ? "up" : delta < 0 || rushed ? "down" : kind === "rated" ? "fed" : "muted",
       });
       timersRef.current.push(
         window.setTimeout(() => setPop((current) => (current?.id === popId ? null : current)), 1300)
@@ -472,6 +473,23 @@ function useLivePet(initial: PetSnapshot) {
         parts.push(eventText);
         ms = result.event === "revived" ? 7000 : 4500;
       }
+      // Warn before the next step, so the consequences are never a surprise.
+      if (!before.isLow && result.state.isLow && !result.state.isGone) {
+        tone = "loss";
+        parts.push(voice.low(initial.name, result.state.fullness));
+        ms = Math.max(ms, 8000);
+      } else if (
+        rushed &&
+        !result.state.isGone &&
+        !result.state.isSick &&
+        result.state.rushedVotes >= PET_RULES.queasyFastCount
+      ) {
+        tone = "loss";
+        parts.push(
+          `Careful: ${PET_RULES.sickFastCount - result.state.rushedVotes} more fast skips and ${initial.name} will throw up.`
+        );
+        ms = Math.max(ms, 5000);
+      }
       if (parts.length) showToast(parts.join(" "), tone, ms);
 
       if (result.event === "threw-up") {
@@ -497,6 +515,7 @@ function useLivePet(initial: PetSnapshot) {
       const { kind, captionId, alreadyRated } = (
         event as CustomEvent<{ kind: PetReactionKind } & PetReactionDetail>
       ).detail;
+      hasLiveActivityRef.current = true;
       const countRated = (change: 1 | -1) => {
         const before = progressRef.current;
         const after = { ...before, captionsRated: Math.max(0, before.captionsRated + change) };
@@ -565,7 +584,7 @@ function useLivePet(initial: PetSnapshot) {
   return { state, toast, throwingUp, celebrating, queasy, tossCount, pop, progress, reaction, emotion, feedCount };
 }
 
-type FullnessPop = { id: number; text: string; tone: "up" | "down" | "fed" | "like" | "dislike" };
+type FullnessPop = { id: number; text: string; tone: "up" | "down" | "fed" | "like" | "dislike" | "muted" };
 
 const POP_TONE: Record<FullnessPop["tone"], string> = {
   up: "text-emerald-400",
@@ -573,6 +592,7 @@ const POP_TONE: Record<FullnessPop["tone"], string> = {
   fed: "text-amber-300",
   like: "text-rose-400",
   dislike: "text-indigo-400",
+  muted: "text-[var(--muted)]",
 };
 
 /** HP as "72 / 100" plus the latest caption's +/- reaction. */
@@ -581,18 +601,22 @@ function HpMeter({
   mood,
   pop,
   large = false,
+  low = false,
 }: {
   value: number;
   mood: PetMood;
   pop: FullnessPop | null;
   large?: boolean;
+  /** At or below the low-HP line: show a LOW badge. */
+  low?: boolean;
 }) {
   const color = mood === "sick" ? "#84cc16" : value > 50 ? "#34d399" : value > 25 ? "#fbbf24" : "#f87171";
   return (
     <div>
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className={`font-bold uppercase tracking-wide text-[var(--muted)] ${large ? "text-xs" : "text-[10px]"}`}>
+        <span className={`flex items-center gap-1.5 font-bold uppercase tracking-wide text-[var(--muted)] ${large ? "text-xs" : "text-[10px]"}`}>
           HP
+          {low ? <span className="animate-pulse rounded bg-rose-500 px-1 py-px text-[10px] font-bold text-white">LOW</span> : null}
         </span>
         <span className="flex items-baseline gap-1.5 tabular-nums">
           {/* Keyed on id so the same text ("yum!" twice in a row) still replays. */}
@@ -713,7 +737,47 @@ function Wardrobe({
   );
 }
 
-/** While the pet is dead: how many careful captions in a row it has had, out of how many it needs. */
+/**
+ * The warnings that must not depend on a message being on screen at the right
+ * moment: low HP, how to revive a dead pet, and that a pet is resting.
+ */
+function PetAlert({ state, name }: { state: PetState; name: string }) {
+  if (state.resting) {
+    return (
+      <p role="note" className="rounded-xl border-l-4 border-emerald-400 bg-[var(--pill-bg)] px-3 py-2 text-xs leading-snug shadow-lg backdrop-blur-sm">
+        {name} is resting: you&apos;ve rated every caption, so there&apos;s nothing left to feed them.
+      </p>
+    );
+  }
+  if (state.isGone && state.revival) {
+    const { progress, needed } = state.revival;
+    return (
+      <div role="note" className="rounded-xl border-l-4 border-indigo-400 bg-[var(--pill-bg)] px-3 py-2 text-xs leading-snug shadow-lg backdrop-blur-sm">
+        <p className="font-semibold">How to bring {name} back</p>
+        <p>
+          Like or dislike {needed} new captions in a row.{" "}
+          {progress > 0
+            ? `Skipping fast resets your ${progress} / ${needed} to 0.`
+            : "Skipping fast starts the count over."}{" "}
+          Skipping slowly neither helps nor hurts.
+        </p>
+      </div>
+    );
+  }
+  if (state.isLow) {
+    return (
+      <div role="alert" className="rounded-xl border-l-4 border-rose-500 bg-[var(--pill-bg)] px-3 py-2 text-xs leading-snug shadow-lg backdrop-blur-sm">
+        <p className="font-semibold text-rose-500">Low HP: {name} is in danger</p>
+        <p>
+          Like or dislike new captions to heal them. Each fast skip costs 10 HP, and at 0 {name} dies.
+        </p>
+      </div>
+    );
+  }
+  return null;
+}
+
+/** While the pet is dead: how many new ratings in a row it has had, out of how many it needs. */
 function RevivalMeter({ progress, needed, large = false }: { progress: number; needed: number; large?: boolean }) {
   return (
     <div
@@ -722,7 +786,7 @@ function RevivalMeter({ progress, needed, large = false }: { progress: number; n
       aria-valuemin={0}
       aria-valuemax={needed}
       aria-valuenow={progress}
-      aria-valuetext={`${progress} of ${needed} careful captions`}
+      aria-valuetext={`${progress} of ${needed} new ratings`}
     >
       <div className={`mb-1 flex items-baseline justify-between font-bold uppercase tracking-wide text-[var(--muted)] ${large ? "text-xs" : "text-[10px]"}`}>
         <span>Revival</span>
@@ -871,7 +935,7 @@ export function PetCard({
               </form>
             </details>
           </div>
-          <HpMeter value={state.fullness} mood={state.mood} pop={pop} large />
+          <HpMeter value={state.fullness} mood={state.mood} pop={pop} large low={state.isLow} />
           {state.revival ? <RevivalMeter progress={state.revival.progress} needed={state.revival.needed} large /> : null}
           <p
             className={`text-sm ${toast ? `rounded-lg border-l-4 bg-[var(--surface-muted)] px-3 py-1.5 ${TOAST_TONE[toast.tone]}` : "text-[var(--muted)]"}`}
@@ -910,9 +974,12 @@ export function PetCorner({ pet }: { pet: PetSnapshot }) {
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <p className="truncate text-base font-bold text-[var(--foreground)]">{pet.name}</p>
-          <HpMeter value={state.fullness} mood={state.mood} pop={pop} />
+          <HpMeter value={state.fullness} mood={state.mood} pop={pop} low={state.isLow} />
           {state.revival ? <RevivalMeter progress={state.revival.progress} needed={state.revival.needed} /> : null}
         </div>
+      </div>
+      <div className="w-full">
+        <PetAlert state={state} name={pet.name} />
       </div>
       <p
         aria-live="polite"

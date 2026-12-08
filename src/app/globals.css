@@ -870,8 +870,8 @@ button[aria-busy="true"] {
 /* The little corner pet grows while it throws up so it can't be missed. */
 @keyframes petPop {
   0% { transform: scale(1); }
-  15% { transform: scale(2.1); }
-  85% { transform: scale(2.1); }
+  15% { transform: scale(1.5); }
+  85% { transform: scale(1.5); }
   100% { transform: scale(1); }
 }
 /* The "+8 / −8 / yum!" next to the fullness bar after each caption. */

@@ -15,6 +15,7 @@ export function CaptionVoteSection({
   captions,
   includePrivateStudies,
   initialNextOffset,
+  initialRatedCount = 0,
   initialTotalCaptionCount,
   initialParticipation,
   participationLoadError = false,
@@ -26,6 +27,7 @@ export function CaptionVoteSection({
   captions: CaptionForVote[];
   includePrivateStudies?: boolean;
   initialNextOffset: number | null;
+  initialRatedCount?: number;
   initialTotalCaptionCount: number;
   initialParticipation: StudyParticipation | null;
   participationLoadError?: boolean;
@@ -36,8 +38,9 @@ export function CaptionVoteSection({
   const [isCompactHeight, setIsCompactHeight] = useState(false);
   // Server-action revalidation must not replace an active run with the revisit
   // screen or reset its caption queue. A new route entry gets a fresh snapshot.
-  const [entry] = useState({ captionOrder, captions, initialParticipation, initialNextOffset, initialTotalCaptionCount });
-  const hasCaptions = entry.captions.length > 0;
+  const [entry] = useState({ captionOrder, captions, initialParticipation, initialNextOffset, initialRatedCount, initialTotalCaptionCount });
+  // Having rated every caption is not the same as having none: that gets its own page.
+  const hasCaptions = entry.captions.length > 0 || entry.initialRatedCount > 0;
   const showLoadErrorBanner = loadError && hasCaptions;
   const showLoadErrorState = loadError && !hasCaptions;
 
@@ -117,6 +120,7 @@ export function CaptionVoteSection({
             captions={entry.captions}
             includePrivateStudies={includePrivateStudies}
             initialNextOffset={entry.initialNextOffset}
+            initialRatedCount={entry.initialRatedCount}
             initialTotalCaptionCount={entry.initialTotalCaptionCount}
             initialParticipation={entry.initialParticipation}
             reservedTopPx={reservedTopPx}
