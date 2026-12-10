@@ -1,150 +1,107 @@
-Next.js (App Router) + Tailwind + Supabase auth starter.
+# Tamagotchi Humor Study: the pet dies if you don't pay attention
 
-## Setup
+**[Live app](https://funnystudy-orcin.vercel.app)** (Google sign-in) · Next.js 16 · React 19 · TypeScript · Supabase · Vercel
 
-1) Copy `.env.local.example` to `.env.local` and add your Supabase project values:
-```
-NEXT_PUBLIC_SUPABASE_URL=...
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
-# or NEXT_PUBLIC_SUPABASE_ANON_KEY=...
-NEXT_PUBLIC_GOOGLE_CLIENT_ID=...
-# Optional but recommended for OAuth redirects:
-NEXT_PUBLIC_SITE_URL=http://localhost:3000
-```
-Ensure Google OAuth is enabled in Supabase and the redirect URL `http://localhost:3000/auth/callback` is added.
+<img src="docs/images/study-pet.png" alt="The study pet with its HP bar, wardrobe of unlockable accessories and three personalities" width="600">
 
-2) Install and run:
-```
-npm install
-npm run dev
-```
+This is part of **The Humor Project**, my semester-long project for a Design for Generative AI class.
+The humor study app is the course's codebase. **The Study Pet, and everything described below as
+mine, is my addition to it.**
 
-The app redirects unauthenticated users to `/login`, offers “Sign in with Google”, and lands on a protected Hello World page after login. Sessions are maintained via Supabase SSR helpers and the Next.js proxy.
+## The problem I noticed
 
-### OAuth redirect behavior
-- The `/auth/login` handler sends Supabase a clean callback URL (`/auth/callback`) with no query params so it matches the allowlist exactly. The `next` path is stored in a temporary cookie and read in `/auth/callback` before redirecting to the final page. The callback route uses `NEXT_PUBLIC_SITE_URL` for the post-login redirect origin in deployed environments because Amplify SSR can report an internal localhost origin while handling `/auth/callback`.
-- Ensure the Supabase Redirect URLs include the exact callback paths you use (e.g., `http://localhost:3000/auth/callback`, `https://localhost:3000/auth/callback`, plus production callbacks). If you add query params to the allowlist in Supabase, keep them consistent.
+The study asks people to rate captions, but nothing rewards actually reading them and nothing happens
+if you don't. If the jokes aren't your taste, or you only want to be done, you can skip through the
+whole thing. The study still records a completion, and learns very little from it.
 
-## Deploy on AWS
+## My idea: a Tamagotchi
 
-This app is ready for AWS Amplify Hosting through a console-managed GitHub App
-connection. Amplify uses the committed root `amplify.yml` build spec.
+I wanted people to *care* about rating carefully, so I gave them something to take care of. You adopt
+a little creature that lives in the corner of the study, and its life depends on how you take part.
 
-One-time setup:
+| You do this | Your pet does this |
+| --- | --- |
+| Like or dislike a new caption | Eats a cookie and heals 10 HP |
+| Skip a caption in under a second | Loses 10 HP |
+| Skip five like that in a row | Throws up |
+| Skip ten in a row, or stay away for 3 days | Dies |
+| Rate 10 new captions in a row after that | Comes back to life |
+| Keep rating | Unlocks a bow tie, sunglasses, a party hat, a graduation cap and a crown |
 
-1. Install the Amplify GitHub App for `us-east-1` and grant it access to
-   `The-Humor-Project/funnystudy`:
-   `https://github.com/apps/aws-amplify-us-east-1/installations/new`
-2. In the AWS Amplify console, choose **New app** -> **Host web app**.
-3. Choose **GitHub** and select `The-Humor-Project/funnystudy`.
-4. Create the staging app from the `staging` branch and the production app from
-   the `main` branch.
-5. Confirm Amplify uses the committed root `amplify.yml` build spec.
-6. Add the custom domains for each branch in the Amplify console.
+It also has three personalities (cheerful, sassy and sleepy), and reacts with heart eyes when you like
+something and a grumpy frown when you don't.
 
-Required Amplify environment variables:
+## Five rounds of feedback
 
-- `NEXT_PUBLIC_SITE_URL`
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` or `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `NEXT_PUBLIC_GOOGLE_CLIENT_ID`
+This wasn't built in one sitting. I demoed it to a product manager every round and changed it based on
+what broke or confused them.
 
-Amplify must rebuild after environment values change. The root `amplify.yml`
-writes all `NEXT_PUBLIC_*` Amplify environment variables into `.env.production`
-before `next build` so they are available to the Next.js SSR runtime. The build
-fails early if the required site/auth variables are missing from the selected
-Amplify app or branch. Keep `NEXT_PUBLIC_SITE_URL` set per branch; the OAuth
-callback uses it for post-login redirects instead of trusting Amplify SSR
-request origins.
+| Round | What I learned | What changed |
+| --- | --- | --- |
+| 1 | The idea needed to be playable | Pet that gets hungry from neglect and sick from rushing |
+| 2 | Reactions were too easy to miss, and images loaded slowly | Faster images, a health bar that reacts to every caption |
+| 3 | Pet too small, HP unclear, skipping was the only way to say "not funny" | Bigger pet, "72 / 100" HP, a dislike button, unlockable accessories |
+| 4 | HP never reached 0, sign-in failed on the first try, old captions could be farmed | Death and revival, personalities, the sign-in fix, each caption counts once |
+| 5 | Slow skipping still healed the pet, and consequences felt sudden | Only ratings heal, warnings before anything bad happens, studies resume where you left off |
 
-Add the deployed `/auth/callback` URLs in Google OAuth and Supabase auth
-settings. This app does not use a Supabase service-role key; all Supabase
-requests should use the logged-in user's JWT.
+The full notes are in [docs/design-log.md](docs/design-log.md).
 
+## Engineering I'm proud of
 
+- **The pet's health is never stored.** It is calculated from the history of what you actually did, by
+  one pure function ([`src/lib/pet.ts`](src/lib/pet.ts)) that runs on both the server and the browser.
+  There's no saved "HP" number to drift out of sync or be edited.
+- **The "too fast" rule is based on data.** I checked it against 51,576 real caption views in the
+  course database, where the median view lasts over two seconds.
+- **A sign-in bug that only happened the first time.** The login secret was stored in a cookie on
+  whichever Vercel address you started from, but Google always sent you back to the main one. The fix
+  moves visitors to the main address before sign-in starts.
+- **HP that quietly came back.** Saves are queued, so a page refresh could deliver a snapshot a few
+  seconds old and overwrite what had just happened. I traced it with logging and made the live state
+  win once the player has done something.
 
-## Funny Study Images
+## Authentication and security
 
-Funny Study Images in Staging:
+- Google OAuth through Supabase Auth, with cookie-based sessions.
+- **Row-level security** in the database: you can only read and change your own pet and your own votes,
+  even if you call the database directly with the public key.
+- No service-role key anywhere. Every query runs as the signed-in user.
+- Unlocks are checked on the server, so a hand-made request can't equip an accessory you haven't earned.
+- Secrets live in environment variables and have never been committed.
 
-Dog at Bar:
-faf811a5-ee67-47e8-80bc-a1e45255f613
-
-https://images.almostcrackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/faf811a5-ee67-47e8-80bc-a1e45255f613.jpeg
-
-
-Funny Study Images in Production:
-
-Deer:
-25a87637-d43b-491a-8387-151dce7c3fc3
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/25a87637-d43b-491a-8387-151dce7c3fc3.jpeg
-
-
-Bible 2:
-57215cb3-912c-4ecb-80e4-4688b3355e1d
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/57215cb3-912c-4ecb-80e4-4688b3355e1d.png
-
-
-Goat:
-7181be02-566a-42d6-8bbd-05a646900f12
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/7181be02-566a-42d6-8bbd-05a646900f12.jpeg
-
-
-Polite Cat:
-8c33557b-47ee-450d-9dbd-1a67f7392b42
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/8c33557b-47ee-450d-9dbd-1a67f7392b42.jpeg
-
-
-Ben:
-b02d1d13-5d2b-431b-a769-fa0c952ff4ad
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/b02d1d13-5d2b-431b-a769-fa0c952ff4ad.png
-
-
-Llama:
-32d8919d-0d2e-4d98-a04c-950a129ba229
-
-https://images.crackd.ai/3caa0904-5aa6-4e7a-ad80-6d9bc0a6be0b/32d8919d-0d2e-4d98-a04c-950a129ba229.jpeg
-
-
-Snow Penis:
-
-c61f076b-754c-410c-b6c8-f526b4253ddb
-
-https://images.crackd.ai/09842ed2-d35d-4dbc-b9e0-fc2cefa8fd93/c61f076b-754c-410c-b6c8-f526b4253ddb.jpeg
-
-
-Jae:
-
-6e248baf-1e36-4a30-9277-42a949fe325d
-
-https://images.crackd.ai/2877cb7c-4ef9-4fcc-921c-8ca87d6ed47f/6e248baf-1e36-4a30-9277-42a949fe325d.jpeg
-
-## Study pet
-
-Every participant can adopt one small pet on the home page. It lives in the corner of the study page and reacts to every caption.
-
-- **Feeding.** Each caption you rate and move past is a meal. Go too long without one and the pet gets peckish (12 h), hungry (24 h), starving (48 h) and finally fades away (72 h). It is not gone for good: your next caption brings it back.
-- **Too fast.** Five captions in a row, each gone in under half a second, and the pet throws up. It feels better as soon as you slow down, and sickness wears off by itself after ten minutes.
-
-The rules live in one place, `src/lib/pet.ts`, with the numbers and the reasoning behind them. They were tuned on the real navigation events in the course database: the "too fast" line catches 109 of 397 participants at some point, on 5.4% of five-caption stretches, so ordinary rating never trips it.
-
-Only the pet's name and adoption date are stored (`public.pets`, migration `20261106120000_add_study_pets.sql`, one row per participant, row-level security). Hunger and sickness are worked out from `study_caption_navigation_events` each time, so there is no second "last fed" value to drift out of sync. The page checks the same rules in the browser as you flip through captions, so the reaction is instant.
+## Tests
 
 ```sh
-npm run test:pet
+npm run test:pet            # pet rules and accessory unlocks
+npm run test:signin         # the sign-in redirect
+npm run test:demographics   # onboarding and study routing
+npm run test:settings       # account settings
+npm run test:images         # caption images
 ```
 
-## Using the course database copy
+## Running it locally
 
-The course snapshot turns on row-level security for the study tables but ships no access rules, so a normal signed-in participant sees no studies and cannot vote. After restoring it into your own new Supabase project, run these in the SQL editor:
+Needs Node 24 and a Supabase project with Google sign-in enabled.
 
-1. `supabase/migrations/20261106120000_add_study_pets.sql` (the pet table)
-2. `supabase/course-setup/01_course_access.sql` (participants read studies; read and write only their own votes and saves)
-3. `supabase/course-setup/02_open_sample_studies.sql` (the snapshot's studies have all ended; this reopens two for development)
+1. Create `.env.local`:
+   ```
+   NEXT_PUBLIC_SUPABASE_URL=...
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
+   NEXT_PUBLIC_GOOGLE_CLIENT_ID=...
+   NEXT_PUBLIC_SITE_URL=http://localhost:3002
+   ```
+2. Add `http://localhost:3002/auth/callback` to Supabase's redirect URLs.
+3. Set up the database: see [docs/setup.md](docs/setup.md).
+4. `npm install`, then `npm run dev`.
 
-These two `course-setup` files are for the course copy only, not for a production database.
+## How I built it
+
+I used Claude Code as an AI pair programmer, which fits a class about designing with generative AI.
+The problem, the pet idea and the product decisions are mine, along with taking each round of feedback
+and deciding what to do about it.
+
+## The rest of The Humor Project
+
+- [Venice-Style Jokes](https://github.com/venicevsc/venice-style-jokes): AI captions in the dad-joke style my friend Dirk and I text in
+- [Humor Chains](https://github.com/venicevsc/humorchains): build multi-step AI prompt chains
+- [Humor Admin](https://github.com/venicevsc/humoradmin): role-based admin panel for the data behind it all
