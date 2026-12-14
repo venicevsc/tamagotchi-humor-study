@@ -27,7 +27,8 @@ test("a newly adopted pet is full and happy", () => {
 // --- the three kinds of pass --------------------------------------------------
 
 test("passes are told apart: rated, rushed, or neither", () => {
-  assert.equal(passKind({ timeToVoteMs: 100, rated: true }), "rated");
+  assert.equal(passKind({ timeToVoteMs: 100, rated: true }), "rushed");
+  assert.equal(passKind({ timeToVoteMs: 3000, rated: true }), "rated");
   assert.equal(passKind({ timeToVoteMs: 100 }), "rushed");
   assert.equal(passKind({ timeToVoteMs: 2500 }), "neither");
   assert.equal(passKind({ timeToVoteMs: PET_RULES.fastVoteMs }), "neither");
@@ -58,12 +59,24 @@ test("liking or disliking a new caption wins back 10 HP", () => {
   assert.equal(computePetState({ adoptedAt: start - 1000, votes }, start + 7000).fullness, 70);
 });
 
-test("a rated caption can be passed quickly without a penalty", () => {
+test("tapping like and moving on in under a second is rushing, and ten in a row kill the pet", () => {
   const start = T0 - HOUR;
-  const votes = Array.from({ length: 30 }, (_, i) => ({ at: start + (i + 1) * 1000, timeToVoteMs: 100, rated: true, captionId: `c${i}` }));
-  const s = computePetState({ adoptedAt: start - 1000, votes }, start + 31_000);
-  assert.equal(s.fullness, PET_MAX_HP);
-  assert.equal(s.isGone, false);
+  const votes = Array.from({ length: 10 }, (_, i) => ({ at: start + (i + 1) * 1000, timeToVoteMs: 400, rated: true, captionId: `c${i}` }));
+  const s = computePetState({ adoptedAt: start - 1000, votes }, start + 11_000);
+  assert.equal(s.isGone, true);
+  assert.equal(s.cause, "rushed");
+});
+
+test("a rating given a second or more of thought is never penalised", () => {
+  const start = T0 - HOUR;
+  const votes = Array.from({ length: 30 }, (_, i) => ({ at: start + (i + 1) * 1000, timeToVoteMs: 1200, rated: true, captionId: `c${i}` }));
+  assert.equal(computePetState({ adoptedAt: start - 1000, votes }, start + 31_000).fullness, PET_MAX_HP);
+});
+
+test("a rushed rating can't be redone slowly to win the HP back", () => {
+  const start = T0 - HOUR;
+  const votes = [{ at: start + 1000, timeToVoteMs: 300, rated: true, captionId: "x" }, rated(start + 5000, "x")];
+  assert.equal(computePetState({ adoptedAt: start - 1000, votes }, start + 6000).fullness, PET_MAX_HP - 10);
 });
 
 // --- consistency: every fast skip of an unrated caption costs exactly 10 -----------

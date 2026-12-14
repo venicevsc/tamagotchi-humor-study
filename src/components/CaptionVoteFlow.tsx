@@ -16,6 +16,7 @@ import type { StudyParticipation } from "@/lib/study-participation";
 import type { StudyStats } from "@/lib/study-stats";
 import { CompletedStudy } from "@/components/CompletedStudy";
 import { announcePetReaction, announcePetVote } from "@/components/PetBuddy";
+import { PET_RULES } from "@/lib/pet";
 import { warmCaptionImages } from "@/lib/image-preload";
 import { STUDY_CAPTION_BATCH_SIZE } from "@/lib/study-caption-order";
 
@@ -1478,6 +1479,7 @@ export function CaptionVoteFlow({
       announcePetReaction(kind, {
         captionId: voteTarget.id,
         alreadyRated: switching || Boolean(voteTarget.isLiked || voteTarget.isDisliked),
+        quick: eventDetails.timeToVoteMs < PET_RULES.fastVoteMs,
       });
 
       const run = async (): Promise<{ ok: boolean; error?: string; keptPrevious?: boolean }> => {
@@ -1917,8 +1919,8 @@ function StudyStartPage({ onStart, pending, hasStarted, ratedCount, totalCount }
             Like the captions you find funny and dislike the ones you don&apos;t.
           </p>
           <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
-            That&apos;s it. Liking or disliking a new caption feeds your pet. Skipping past a
-            caption fast costs it HP, and skipping slowly does nothing.
+            That&apos;s it. Reading a caption and then liking or disliking it feeds your pet.
+            Moving on in under a second costs it HP, even if you rated it.
           </p>
           <p className="text-base leading-8 text-[var(--foreground)]/92 sm:text-lg">
             Scroll through all the captions, then choose End Study on the
@@ -2062,7 +2064,7 @@ function ReactionButton({
 }
 
 const REACTION_HINT =
-  "Like or dislike a caption to feed your pet. Skipping fast costs it HP; skipping slowly does nothing.";
+  "Read, then like or dislike to feed your pet. Moving on in under a second costs HP, even if you rated it.";
 const REPEAT_HINT = "You've rated this one before, so it won't count for your pet again.";
 
 /** Shown only where there is a mouse or trackpad, so most likely a keyboard too. */

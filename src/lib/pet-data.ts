@@ -47,11 +47,13 @@ export async function fetchRestingState(supabase: SupabaseClient, profileId: str
  */
 export async function fetchPetProgress(supabase: SupabaseClient, profileId: string): Promise<PetProgress | null> {
   const [captions, studies] = await Promise.all([
+    // Ratings tapped in under a second don't count towards accessories.
     supabase
-      .from("caption_votes")
-      .select("caption_id", { count: "exact", head: true })
+      .from("study_caption_vote_events")
+      .select("caption_id")
       .eq("profile_id", profileId)
-      .eq("is_from_study", true),
+      .gte("time_to_vote_ms", PET_RULES.fastVoteMs)
+      .limit(1000),
     supabase
       .from("study_participations")
       .select("study_id", { count: "exact", head: true })
@@ -63,7 +65,8 @@ export async function fetchPetProgress(supabase: SupabaseClient, profileId: stri
     console.error("[pet] load progress failed", captions.error ?? studies.error);
     return null;
   }
-  return { captionsRated: captions.count ?? 0, studiesCompleted: studies.count ?? 0 };
+  const rated = new Set((captions.data ?? []).map((row) => row.caption_id));
+  return { captionsRated: rated.size, studiesCompleted: studies.count ?? 0 };
 }
 
 export function normalizePetName(value: unknown): string | null {

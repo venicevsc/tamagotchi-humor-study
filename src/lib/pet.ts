@@ -5,16 +5,17 @@
 // participant's recent captions (study_caption_navigation_events) in order. Every
 // caption you move past is one of three things:
 //
-//   * RATED: you liked or disliked a caption that had not been rated before. This
-//     is the only thing that helps the pet: it wins back 10 HP and counts as a meal.
-//     Go 72 hours without one and the pet starves.
-//   * RUSHED: you skipped a caption in under a second without rating it. It costs
-//     10 HP, every time. Five in a row and the pet throws up. Ten in a row and it dies.
+//   * RATED: you took at least a second on a caption and liked or disliked it, and
+//     it had not been rated before. This is the only thing that helps the pet: it
+//     wins back 10 HP and counts as a meal. Go 72 hours without one and it starves.
+//   * RUSHED: you moved past a caption in under a second, rated or not. Tapping
+//     like and next without reading is not a real answer. It costs 10 HP. Five in a
+//     row and the pet throws up. Ten in a row and it dies.
 //   * NEITHER: you skipped a caption slowly without rating it, or came back to one
 //     that was already rated. Nothing happens: no HP gained, none lost.
 //
 // A dead pet is not gone for good, but it is not one caption away either: it needs
-// 10 newly rated captions in a row. A rushed skip starts the count again; a slow
+// 10 newly rated captions in a row. A rushed one starts the count again; a slow
 // skip neither helps nor resets it.
 //
 // Each caption can feed the pet once. And if every caption in the open studies has
@@ -36,7 +37,7 @@ export const PET_RULES = {
   starvingAfterHours: 48,
   /** At this point the pet has starved. */
   goneAfterHours: 72,
-  /** Moving past a caption faster than this, without rating it, is a rushed skip. */
+  /** Moving past a caption faster than this is rushing, rated or not. */
   fastVoteMs: 1000,
   /** The pet is sick when this many of its last `windowSize` counted votes were rushed. */
   windowSize: 5,
@@ -146,17 +147,17 @@ export function isRushed(timeToVoteMs: number | null): boolean {
   return timeToVoteMs !== null && Number.isFinite(timeToVoteMs) && timeToVoteMs < PET_RULES.fastVoteMs;
 }
 
-/** A skip is rushed when it was fast and the caption had not been liked or disliked. */
-export function isRushedVote(vote: { timeToVoteMs: number | null; rated?: boolean }): boolean {
-  return vote.rated !== true && isRushed(vote.timeToVoteMs);
+/** Moving past a caption too fast is rushing, whether or not it was rated on the way. */
+export function isRushedVote(vote: { timeToVoteMs: number | null }): boolean {
+  return isRushed(vote.timeToVoteMs);
 }
 
 /** What moving past a caption does to the pet. */
 export type PassKind = "rated" | "rushed" | "neither";
 
 export function passKind(vote: { timeToVoteMs: number | null; rated?: boolean }): PassKind {
-  if (vote.rated === true) return "rated";
-  return isRushed(vote.timeToVoteMs) ? "rushed" : "neither";
+  if (isRushed(vote.timeToVoteMs)) return "rushed";
+  return vote.rated === true ? "rated" : "neither";
 }
 
 /**
@@ -218,7 +219,8 @@ export function computePetState(input: PetInput, now: string | number | Date = D
     if (vote.captionId && counted.has(vote.captionId)) continue;
     // A slow, unrated skip changes nothing either: it neither helps nor hurts.
     if (kind === "neither") continue;
-    if (kind === "rated" && vote.captionId) counted.add(vote.captionId);
+    // A rating uses the caption up even when rushed, so it can't be redone for HP.
+    if (vote.rated && vote.captionId) counted.add(vote.captionId);
 
     if (alive && vote.at - lastFedMs >= goneMs) die("starved");
 

@@ -64,7 +64,7 @@ export const PET_REACT_EVENT = "funnystudy:pet-react";
 export type PetReactionKind = "like" | "dislike" | "clear";
 
 /** Which caption was reacted to, and whether it had been rated before this visit. */
-export type PetReactionDetail = { captionId?: string; alreadyRated?: boolean };
+export type PetReactionDetail = { captionId?: string; alreadyRated?: boolean; quick?: boolean };
 
 export function announcePetReaction(kind: PetReactionKind, detail: PetReactionDetail = {}) {
   if (typeof window === "undefined") return;
@@ -465,7 +465,13 @@ function useLivePet(initial: PetSnapshot) {
         parts.push(
           eventText && result.event === "threw-up"
             ? eventText
-            : voice.loss(initial.name, -delta, `you skipped that caption${seconds} without liking or disliking it`)
+            : voice.loss(
+                initial.name,
+                -delta,
+                vote.rated
+                  ? `you rated that caption and moved on${seconds}, too fast to have read it`
+                  : `you skipped that caption${seconds} without liking or disliking it`
+              )
         );
         ms = result.event === "threw-up" ? 6000 : 3500;
       } else if (eventText) {
@@ -486,7 +492,7 @@ function useLivePet(initial: PetSnapshot) {
       ) {
         tone = "loss";
         parts.push(
-          `Careful: ${PET_RULES.sickFastCount - result.state.rushedVotes} more fast skips and ${initial.name} will throw up.`
+          `Careful: ${PET_RULES.sickFastCount - result.state.rushedVotes} more rushed captions and ${initial.name} will throw up.`
         );
         ms = Math.max(ms, 5000);
       }
@@ -512,7 +518,7 @@ function useLivePet(initial: PetSnapshot) {
   // The pet answers a like or dislike straight away, before the next caption.
   useEffect(() => {
     const onReact = (event: Event) => {
-      const { kind, captionId, alreadyRated } = (
+      const { kind, captionId, alreadyRated, quick } = (
         event as CustomEvent<{ kind: PetReactionKind } & PetReactionDetail>
       ).detail;
       hasLiveActivityRef.current = true;
@@ -532,7 +538,8 @@ function useLivePet(initial: PetSnapshot) {
       }
 
       // Only a caption rated for the first time moves the pet's unlocks on.
-      const isNew = Boolean(captionId) && !alreadyRated && !newlyRatedRef.current.has(captionId!);
+      // A rating tapped in under a second doesn't earn accessories.
+      const isNew = Boolean(captionId) && !alreadyRated && !quick && !newlyRatedRef.current.has(captionId!);
       let unlocked: ReturnType<typeof newlyUnlocked> = [];
       if (isNew) {
         newlyRatedRef.current.add(captionId!);
@@ -555,7 +562,9 @@ function useLivePet(initial: PetSnapshot) {
       const repeat = Boolean(captionId) && (alreadyRated || hasAlreadyCounted(inputRef.current, captionId!));
       const said = repeat
         ? `${initial.name} has had this one already, so it doesn't count again.`
-        : kind === "like"
+        : quick
+          ? `That was quick! Take a moment with it: moving on in under a second costs ${initial.name} HP.`
+          : kind === "like"
           ? voice.like(initial.name)
           : voice.dislike(initial.name);
       if (unlocked.length) {
@@ -565,7 +574,7 @@ function useLivePet(initial: PetSnapshot) {
           7000
         );
       } else {
-        showToast(said, repeat ? "info" : "good", 3200);
+        showToast(said, repeat || quick ? "info" : "good", 3200);
       }
     };
     window.addEventListener(PET_REACT_EVENT, onReact);
@@ -757,8 +766,8 @@ function PetAlert({ state, name }: { state: PetState; name: string }) {
         <p>
           Like or dislike {needed} new captions in a row.{" "}
           {progress > 0
-            ? `Skipping fast resets your ${progress} / ${needed} to 0.`
-            : "Skipping fast starts the count over."}{" "}
+            ? `Rushing resets your ${progress} / ${needed} to 0.`
+            : "Rushing starts the count over."}{" "}
           Skipping slowly neither helps nor hurts.
         </p>
       </div>
@@ -769,7 +778,7 @@ function PetAlert({ state, name }: { state: PetState; name: string }) {
       <div role="alert" className="rounded-xl border-l-4 border-rose-500 bg-[var(--pill-bg)] px-3 py-2 text-xs leading-snug shadow-lg backdrop-blur-sm">
         <p className="font-semibold text-rose-500">Low HP: {name} is in danger</p>
         <p>
-          Like or dislike new captions to heal them. Each fast skip costs 10 HP, and at 0 {name} dies.
+          Like or dislike new captions to heal them. Each caption rushed past costs 10 HP, and at 0 {name} dies.
         </p>
       </div>
     );

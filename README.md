@@ -21,8 +21,8 @@ a little creature that lives in the corner of the study, and its life depends on
 
 | You do this | Your pet does this |
 | --- | --- |
-| Like or dislike a new caption | Eats a cookie and heals 10 HP |
-| Skip a caption in under a second | Loses 10 HP |
+| Read a new caption, then like or dislike it | Eats a cookie and heals 10 HP |
+| Move on in under a second, even after tapping like | Loses 10 HP |
 | Skip five like that in a row | Throws up |
 | Skip ten in a row, or stay away for 3 days | Dies |
 | Rate 10 new captions in a row after that | Comes back to life |
