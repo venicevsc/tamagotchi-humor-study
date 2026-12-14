@@ -128,6 +128,10 @@ export default async function NumericStudyPage({
   } = skipCaptions
     ? { captionOrder: [], captions: [], error: null, nextOffset: null, ratedCount: 0, totalCount: 0 }
     : await fetchInitialActiveStudyCaptions(supabase, user.id, {
+        // Load the whole study up front. Fetching more halfway through had to wait
+        // behind every like and move still being saved, so someone tapping quickly
+        // got stuck at the end of the first batch.
+        minimumCount: 1000,
         includePrivateStudies: true,
         now: studyNow,
         studyId: studyResult.study.id,
